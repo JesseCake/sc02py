@@ -4,81 +4,216 @@ Type English and hear it in the voice of the Votrax SC-02 (Silicon Systems SSI-2
 computers and reading machines. Or write its phonemes directly.
 
 This is a Python binding to the [sc02 C library](https://github.com/JesseCake/sc02lib), the same code that runs on a
-Raspberry Pi Pico 2, so the two sound identical. It renders about 200× faster than real time. `pip` compiles the C when you
-install it, so you need a C compiler (gcc or clang on Linux, Xcode's command-line tools on a Mac, Visual Studio Build Tools on
-Windows). Nothing else is required.
+Raspberry Pi Pico 2, so the two sound identical. It renders about 200× faster than real time.
 
-## Install
+## Quick start: run it from a folder
+
+Download it, run the setup once, then make it talk:
 
 ```
-pip install git+https://github.com/JesseCake/sc02py.git
-pip install "sc02py[play] @ git+https://github.com/JesseCake/sc02py.git"    # also sounddevice + numpy for playback
+git clone https://github.com/JesseCake/sc02py.git
+cd sc02py
+./setup.sh
+./sc02say "Hello, this is a cloned Votrax."
+./sc02say -o hello.wav "Hello, this is a cloned Votrax."    # record to a WAV file instead
 ```
 
-Without `[play]`, playback uses `aplay`, `pw-play` or `paplay` (Linux) or `afplay` (macOS) if one is on your PATH.
-Writing WAV files never needs anything extra.
+On Windows, use `setup.bat` and `sc02say` in the same way (untested so far).
 
-## Command line
+`setup.sh` checks that you have what the build needs, and says what to install if you don't (see
+[What you need](#what-you-need)). It then builds everything into a `.venv` folder inside the download, so nothing is
+installed anywhere else, and it takes a few seconds. To remove it all, delete the folder. `./sc02say` takes every option the
+`sc02py` command does (see [The `sc02py` command](#the-sc02py-command)), and works from any folder:
+`~/sc02py/sc02say "Hi"`. To update later, run `git pull` and then `./setup.sh` again. `./setup.sh --no-play` skips the
+sounddevice and numpy packages (see [Sound playback](#sound-playback-what-play-is-for)).
+
+To use sc02py from your own Python code, or to have an `sc02py` command everywhere, install it instead (see [Installing](#installing)).
+
+## What you need
+
+- **Python 3.9 or newer.** Check with `python3 --version`.
+- **A C compiler and Python's development headers.** `pip` compiles the C library while it installs sc02py, so these are
+  needed once, at install time:
+
+  | System | Install with |
+  |---|---|
+  | Debian, Ubuntu, Raspberry Pi OS | `sudo apt install build-essential python3-dev python3-venv` |
+  | Fedora | `sudo dnf install gcc python3-devel` |
+  | Arch | `sudo pacman -S base-devel` (the headers come with `python`) |
+  | macOS | `xcode-select --install` |
+  | Windows | [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), with the "Desktop development with C++" workload |
+
+- **Git**, because the install command fetches the code from GitHub.
+
+## Installing
+
+`pip install` builds the package and creates a command called `sc02py`. Choose one of the two ways below. (Running it from a
+folder, as in the quick start, needs neither.)
+
+### Option 1: in a virtual environment (best if you want to use it from Python)
+
+A virtual environment is a private folder of Python packages, so sc02py doesn't touch your system's Python. Newer Linux
+distributions refuse `pip install` outside one, with an error about an "externally-managed-environment".
+
+```
+python3 -m venv ~/sc02-env                 # make the environment (once)
+source ~/sc02-env/bin/activate             # use it (in each new terminal)
+pip install "sc02py[play] @ git+https://github.com/JesseCake/sc02py.git"
+```
+
+On Windows, make and activate it with `py -m venv %USERPROFILE%\sc02-env` and `%USERPROFILE%\sc02-env\Scripts\activate`.
+(The Windows and macOS installs have not been tried yet; Linux has.)
+
+While the environment is active, `sc02py` and `import sc02py` both work. `deactivate` leaves it.
+
+### Option 2: with pipx (best if you only want the command)
+
+[pipx](https://pipx.pypa.io/) makes its own environment and puts the `sc02py` command on your PATH, so there is nothing to
+activate:
+
+```
+pipx install "sc02py[play] @ git+https://github.com/JesseCake/sc02py.git"
+```
+
+### From a copy you downloaded or cloned
+
+```
+git clone https://github.com/JesseCake/sc02py.git
+cd sc02py
+pip install ".[play]"                      # inside a virtual environment, as above
+```
+
+Running `python3 src/sc02py/__init__.py` from the clone without installing won't work. The C part only exists once pip
+has built it.
+
+### Sound playback: what `[play]` is for
+
+`[play]` also installs `sounddevice` and `numpy`, which play the audio on any system. Without them, sc02py falls back to
+`aplay`, `pw-play` or `paplay` (Linux), `afplay` (macOS) or `ffplay`, whichever is on your PATH. On Windows, playback needs
+`[play]` or ffplay. Writing WAV files (`-o file.wav`) never needs anything extra. To install without `[play]`, use
+`pip install git+https://github.com/JesseCake/sc02py.git`.
+
+### Check that it works
+
+```
+sc02py --show "Hello there."               # prints phonemes: the library loaded
+sc02py -o test.wav "Hello there."          # writes test.wav: the speech engine runs
+sc02py "Hello there."                      # speaks: playback works
+```
+
+## The `sc02py` command
 
 ```
 sc02py "Hello, this is a cloned Votrax."                  # speak it
-sc02py -o hello.wav --pitch 80 --rate 6 "Hello there."   # write a WAV file
-sc02py --phonemes "@pitch=110 HF EH1 L OU"               # phonemes, not English
+sc02py -o hello.wav --pitch 80 --rate 8 "Hello there."   # write a WAV file instead
 sc02py --show "Hello there."                             # print the phonemes and stop
-echo "Text from a pipe." | sc02py
+sc02py --phonemes "@pitch=110 HF.1 EH1.1 UH3.2 LF.0 O.2 OU.1 U.3"   # phonemes, not English
+echo "Text from a pipe." | sc02py                         # no text given: read it from the input
+sc02py < story.txt                                        # a whole file
 ```
 
-`--pitch` in Hz (default 100), `--rate` 0–15 (default 9, higher is faster), `--dur` 0–3 (default 2, 0 is longest),
-`--out-rate` sample rate (default 22050), `--strict` for strict A/R timing (see the C library's README). `python -m sc02py`
-works too.
+| Option | Meaning |
+|---|---|
+| `-o FILE`, `--out FILE` | write a 16-bit mono WAV file instead of playing |
+| `--show` | print the phonemes the text turns into, and stop |
+| `--phonemes` | the text is SC-02 phonemes (see [The phoneme format](#the-phoneme-format)), not English |
+| `--pitch HZ` | voice pitch in Hz (default 100; the chip moves in steps of about a semitone) |
+| `--rate N` | speed, 0–15, higher is faster (default 10, the chip maker's typical setting) |
+| `--dur N` | 0–3, 0 longest (default 2): the length of phonemes that don't give their own. For English text that is only the pauses between words. |
+| `--out-rate HZ` | sample rate of the audio (default 22050) |
+| `--strict` | strict A/R timing (see `strict_ar` in the C library's README) |
 
-## From Python
+`python -m sc02py` does the same as `sc02py`. `sc02py --help` lists the options.
+
+## Using it from Python
+
+A complete script:
 
 ```python
 import sc02py
 
-v = sc02py.Voice(pitch=100, rate=9)
-v.play("Hello, this is a cloned Votrax.")
-v.save_wav("hello.wav", "Hello, this is a cloned Votrax.")
+voice = sc02py.Voice(pitch=100, rate=10)
 
-pcm = v.say("Hello")                     # array('h'): 16-bit mono samples at v.out_rate
-pcm = v.say("Hello", floats=True)        # array('f'): the model's native float output
-v.set(pitch=120, rate=7)                 # settings carry over to what's said next
+voice.play("Hello, this is a cloned Votrax.")              # speak and wait until done
+voice.save_wav("hello.wav", "Hello, this is a cloned Votrax.")
 
-sc02py.text_to_phonemes("Hello")         # 'HF EH L OU PA'
-v.say_phonemes("@pitch=110 HF EH1 L OU PA")
+voice.set(pitch=130)                                       # settings carry over to what's said next
+voice.play("Now a little higher.")
+
+print(sc02py.text_to_phonemes("Hello"))                    # HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA
 ```
 
-numpy users: `numpy.frombuffer(pcm, dtype=numpy.int16)`.
+**Getting the audio yourself:** `voice.say(text)` returns the samples as an `array('h')`: 16-bit mono at `voice.out_rate`
+(22050 Hz unless you pass `out_rate=`). `voice.say(text, floats=True)` returns the engine's native float output instead.
+With numpy: `numpy.frombuffer(voice.say(text), dtype=numpy.int16)`. `sc02py.write_wav(path, samples, rate)` and
+`sc02py.play(samples, rate)` take those samples.
 
-**Your own pronunciations:** `Voice(lookup={"votrax": "V OU T R AE1 K S"})`, or a function `word -> phoneme string or None`.
-Words arrive lower-case.
+**Voice settings** (as `Voice(...)` arguments, or later with `voice.set(...)`): `pitch` (Hz), `rate` (0–15), `dur` (0–3),
+`artic` (0–7, how quickly sounds blend), `amp` (0–15, loudness), `tone` (0–255, the chip's filter clock: higher makes every
+formant higher and the voice smaller). `Voice(out_rate=..., strict_ar=...)` are fixed when the voice is made.
 
-**The phoneme format:** phonemes are the data book's names (`PA E E1 Y … HF HFC HN Z S J SCH V F THV TH M N NG :A :OH :U :UH
-E2 LB`; `sc02py.PHONEMES` lists all 64). Settings apply to what follows: `@rate=0..15 @artic=0..7 @amp=0..15 @tone=0..255
-@dur=0..3 @pitch=<Hz>`.
+**Your own pronunciations:** `Voice(lookup={"votrax": "V OU T R AE1 K S"})`, or a function that takes a word and returns a
+phoneme string, or `None` to leave the word to the built-in rules. Words arrive lower-case.
+
+**Phonemes directly:** `voice.say_phonemes("@pitch=110 HF.1 EH1.1 UH3.2 LF.0")` and
+`voice.play("...", phonemes=True)`. A bad phoneme raises `sc02py.SC02Error`.
 
 **Lower layers:** `sc02py.Chip` is the bare chip, with `write(reg, value)`, `request()` (the A/R line), `render(n)`,
 `render_until_request(n)`, `power_on()` and `pitch_regs(hz)`. `sc02py.Sequencer` is the phoneme queue, with `push`,
 `push_row`, `say`, `idle` and `render`. They map one to one onto the C API, which the C library's README documents.
 
+### The phoneme format
+
+Tokens separated by spaces. **Phonemes** are the data book's names: `PA E E1 Y YI AY IE I A AI EH EH1 AE AE1 AH AH1 AW O OU OO
+IU IU1 U U1 UH UH1 UH2 UH3 ER R R1 R2 L L1 LF W B D KV P T K HV HVC HF HFC HN Z S J SCH V F THV TH M N NG :A :OH :U :UH E2 LB`
+(`sc02py.PHONEMES` lists them; `PA` is a pause). A phoneme can carry its own duration, written as in the data book:
+`EH1.1`, where the digit is 0 (longest, about 100 ms at the default rate) to 3 (shortest, about 25 ms). **Settings** apply to
+everything after them: `@rate=0..15 @artic=0..7 @amp=0..15 @tone=0..255 @dur=0..3 @pitch=<Hz>`. Use `--show` (or
+`text_to_phonemes`) on a sentence to see how the built-in rules spell things, then edit from there.
+
+## Troubleshooting
+
+| You see | What to do |
+|---|---|
+| `error: externally-managed-environment` | Install inside a virtual environment (Option 1) or with pipx (Option 2). |
+| `command 'gcc' failed`, `cl.exe not found`, `xcrun: error` | No C compiler: see [What you need](#what-you-need). |
+| `Python.h: No such file or directory` | Python's development headers are missing: `python3-dev` (Debian/Ubuntu) or `python3-devel` (Fedora). |
+| `sc02say: not set up yet` | Run `./setup.sh` in the folder first. |
+| `sc02py: command not found` | Activate the virtual environment (`source ~/sc02-env/bin/activate`). With pipx, run `pipx ensurepath` and open a new terminal. |
+| `no way to play audio` | Install with `[play]`, or install `aplay`/`pw-play`/`paplay`/`ffplay`, or write a WAV with `-o`. |
+| `the compiled part of sc02py is missing` | You are running it from the source folder. Install it with pip first (see above). |
+| No sound with `[play]` on Linux | sounddevice needs the PortAudio library (`sudo apt install libportaudio2`); without it sc02py falls back to a player program. |
+
+## Updating and removing
+
+```
+pip install --upgrade --force-reinstall "sc02py[play] @ git+https://github.com/JesseCake/sc02py.git"
+pip uninstall sc02py
+```
+
+With pipx: `pipx reinstall sc02py` and `pipx uninstall sc02py`. To remove a virtual environment, delete its folder.
+
 ## How it sounds, and what it isn't
 
-Flat and robotic, like the original. The text-to-phoneme stage uses simple rules plus a 1,500-word exception dictionary,
-with no intonation, so some words come out wrong. The C library's README explains what was tested and what wasn't.
-In short: the chip model matches its reference closely, and the phoneme choices have not yet been tuned by ear.
+Flat and robotic, like the original. The text-to-phoneme stage uses simple rules plus a 1,800-word exception dictionary,
+so some words come out wrong. Stress sets each vowel's length, but there is no intonation. The phoneme choices and durations
+follow the chip maker's own programming guide. The C library's README explains what was tested and what wasn't. In short:
+the chip model matches its reference closely, and the phoneme choices have not yet been checked by ear.
 
 ## Development
 
 ```
-pip install -e .                       # builds the extension in place
+git clone https://github.com/JesseCake/sc02py.git && cd sc02py
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .                       # builds the C extension in place; Python edits take effect without reinstalling
 python -m unittest discover tests
-tools/update_vendor.sh ../sc02lib      # refresh csrc/ from a checkout of the C library
+tools/update_vendor.sh ../sc02lib      # refresh csrc/ from a checkout of the C library next to this one
 ```
 
-`csrc/` is a copy of the C library's sources. Change the C code in [sc02lib](https://github.com/JesseCake/sc02lib),
-then run `tools/update_vendor.sh` here. `csrc/VENDORED` records which revision was copied. The only file of its own in `csrc/`
-is `sc02_pyext.c`, which makes the library loadable as a Python extension.
+`csrc/` is a copy of the C library's sources. Change the C code in [sc02lib](https://github.com/JesseCake/sc02lib) first,
+then run `tools/update_vendor.sh` here and reinstall (C changes need a rebuild: `pip install -e .` again). `csrc/VENDORED`
+records which revision was copied. The only file of its own in `csrc/` is `sc02_pyext.c`, which makes the library loadable as
+a Python extension.
 
 ## Licence
 

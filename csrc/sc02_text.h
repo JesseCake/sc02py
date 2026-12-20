@@ -7,7 +7,7 @@
 
    Output is the text sc02_seq_say() reads:  "HF EH1 L OU PA ...".  Feed it word by word (sc02_text_next) so it never needs
    more than a small buffer, or all at once (sc02_text_to_phonemes).  Digits are spoken as numbers (up to 999,999,999;
-   longer or zero-padded strings digit by digit); & % @ + = are spoken; , ; : and . ! ? give pauses; anything else is skipped. */
+   longer or zero-padded strings digit by digit, up to 12 decimals); & % @ + = are spoken; , ; : and . ! ? give pauses; anything else is skipped. */
 #ifndef SC02_TEXT_H
 #define SC02_TEXT_H
 
@@ -17,7 +17,8 @@
 extern "C" {
 #endif
 
-#define SC02_TEXT_BUF 640   /* room sc02_text_next needs for any single token (the longest is a nine-digit number) */
+#define SC02_TEXT_BUF 1024  /* room sc02_text_next needs for any single token at the default gaps (the longest is a nine-digit
+                                number with twelve decimals, about 900 characters) */
 
 typedef struct {
     unsigned char word_gap;       /* PA phonemes after each word (default 1) */

@@ -25,7 +25,7 @@ void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_
     if (attrs) {
         s->attrs = *attrs;
     } else {
-        s->attrs.rate = 9;
+        s->attrs.rate = 10;                      /* the data sheet's typical rate, "A" */
         s->attrs.artic = 5;
         s->attrs.amp = 15;
         s->attrs.tone = 0xE4;
@@ -137,13 +137,32 @@ sc02_say_result_t sc02_seq_say_ex(sc02_seq_t *s, const char *text, const char **
                 break;
             }
         } else {
-            int code = sc02_phoneme_code(tok);
+            /* NAME or NAME.D: D (0..3) is this phoneme's duration, as the data book writes it ("HF.1 EH1.1 UH3.2") */
+            uint8_t dur = s->dur;
+            bool ok;
+            int code;
+            if (len > 2 && tok[len - 2] == '.') {
+                if (tok[len - 1] < '0' || tok[len - 1] > '3') {
+                    res = SC02_SAY_BAD_TOKEN;
+                    p = start;
+                    break;
+                }
+                dur = (uint8_t)(tok[len - 1] - '0');
+                tok[len - 2] = 0;
+            }
+            code = sc02_phoneme_code(tok);
             if (code < 0) {
                 res = SC02_SAY_BAD_TOKEN;
                 p = start;
                 break;
             }
-            if (!sc02_seq_push(s, (unsigned)code)) {
+            {
+                uint8_t saved = s->dur;
+                s->dur = dur;
+                ok = sc02_seq_push(s, (unsigned)code);
+                s->dur = saved;
+            }
+            if (!ok) {
                 res = SC02_SAY_QUEUE_FULL;
                 p = start;
                 break;

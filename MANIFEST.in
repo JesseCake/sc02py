@@ -1,2 +1,2 @@
 include csrc/*.c csrc/*.h csrc/VENDORED csrc/LICENSE csrc/NOTICE csrc/CMUDICT_LICENSE csrc/MAME_LICENSE
-include LICENSE NOTICE tools/update_vendor.sh tests/*.py
+include LICENSE NOTICE tools/update_vendor.sh tests/*.py setup.sh setup.bat sc02say sc02say.bat

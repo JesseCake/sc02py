@@ -6,6 +6,7 @@
 #include "sc02_text_tables.h"   /* GENERATED: rules, dictionary, ARPA -> SC-02 map */
 
 #define MAX_PH 64   /* phonemes kept per word */
+#define SC02_TEXT_MAX_DECIMALS 12   /* decimal digits spoken after "point" */
 
 /* ---- output buffer ----------------------------------------------------------------------------------------------- */
 typedef struct { char *p; size_t cap, len; int bad; } ob_t;
@@ -65,6 +66,49 @@ static int right_ok(const char *pat, const char *i)
     return 1;
 }
 
+/* ---- stress for rule-spelled words: one vowel takes it (STRESS_SUFFIXES etc. in tools/sc02_map.py) -------------------- */
+static int ends_with(const char *w, size_t wl, const char *suf)
+{
+    size_t sl = strlen(suf);
+    if (sl > wl) return 0;
+    for (size_t i = 0; i < sl; i++)
+        if (w[wl - sl + i] != suf[i] - 32) return 0;            /* w is upper case, the tables lower case */
+    return 1;
+}
+
+static int is_vowel_letter(char c) { return IS_VOW(c); }
+
+/* w: the word's letters in upper case (wl of them); ph: its rule phonemes, none stressed yet */
+static void mark_stress(const char *w, size_t wl, uint8_t *ph, int np)
+{
+    int vow[MAX_PH], full[MAX_PH], n = 0, nf = 0, k = -1, i;
+    size_t base = wl;
+    for (i = 0; i < np; i++)
+        if (sc02_arpa_vowel[ph[i]]) {
+            if (ph[i] != SC02_ARPA_AX) full[nf++] = n;
+            vow[n++] = i;
+        }
+    if (!n) return;
+    if (!nf) full[nf++] = 0;
+    for (i = 0; i < SC02_N_STRESS_SUFFIX && k < 0; i++)
+        if (ends_with(w, wl, sc02_stress_suffix[i]) && n >= sc02_stress_suffix_k[i]) k = n - sc02_stress_suffix_k[i];
+    if (k < 0) {
+        for (i = 0; i < SC02_N_NEUTRAL_SUFFIX; i++) {
+            size_t sl = strlen(sc02_neutral_suffix[i]);
+            if (ends_with(w, wl, sc02_neutral_suffix[i]) && wl > sl + 2) { base = wl - sl; break; }
+        }
+        for (i = 0; i < SC02_N_UNSTRESSED_PREFIX && k < 0; i++) {
+            const char *pre = sc02_unstressed_prefix[i];
+            size_t pl = strlen(pre), j;
+            int match = base > pl + 2 && !is_vowel_letter(w[pl]) && n >= 2;
+            for (j = 0; match && j < pl; j++) match = w[j] == pre[j] - 32;
+            if (match) k = nf > 1 ? full[1] : full[0];
+        }
+    }
+    if (k < 0) k = full[0];
+    ph[vow[k]] |= 0x40;
+}
+
 /* word: lower- or upper-case letters and apostrophes (apostrophes are dropped).  Returns the phoneme count. */
 static int rules_word(const char *word, uint8_t *ph)
 {
@@ -89,13 +133,14 @@ static int rules_word(const char *word, uint8_t *ph)
                 for (o = (const unsigned char *)q->o; *o && np < MAX_PH; o++) {
                     unsigned idx = (unsigned)*o - 1;
                     if (np && !sc02_arpa_vowel[idx] && (ph[np - 1] & 0x3F) == idx) continue;   /* "apples": one P, not two */
-                    ph[np++] = (uint8_t)(idx | ((sc02_arpa_vowel[idx] && idx != SC02_ARPA_AX) ? 0x40 : 0));
+                    ph[np++] = (uint8_t)idx;
                 }
                 p += ml; hit = 1; break;
             }
         }
         if (!hit) p++;
     }
+    mark_stress(t + 1, n - 1, ph, np);
     return np;
 }
 
@@ -128,19 +173,41 @@ static int dict_word(const char *w, size_t wl, uint8_t *ph)
     return 0;
 }
 
-/* ---- phonemes -> SC-02 names -------------------------------------------------------------------------------------- */
+/* ---- phonemes -> SC-02 names: for each phoneme the first map entry whose contexts all hold ---------------------------- */
+static unsigned contexts(const uint8_t *ph, int n, int i, const sc02_text_cfg_t *cfg)
+{
+    int prv = i > 0 ? ph[i - 1] & 0x3F : -1, nxt = i + 1 < n ? ph[i + 1] & 0x3F : -1, nxt2 = i + 2 < n ? ph[i + 2] & 0x3F : -1;
+    int coda_next = nxt2 < 0 || !sc02_arpa_vowel[nxt2];
+    unsigned m = 0;
+    if (i == 0) m |= SC02_CTX_START;
+    if (i == n - 1) m |= SC02_CTX_FINAL;
+    if (prv >= 0 && !sc02_arpa_vowel[prv]) m |= SC02_CTX_AFTER_CONS;
+    if (prv == SC02_ARPA_S) m |= SC02_CTX_AFTER_S;
+    if (prv == SC02_ARPA_ER) m |= SC02_CTX_AFTER_ER;
+    if (nxt >= 0 && sc02_arpa_vowel[nxt]) m |= SC02_CTX_BEFORE_VOWEL;
+    if (nxt >= 0 && sc02_arpa_voiceless[nxt]) m |= SC02_CTX_BEFORE_VOICELESS;
+    if (nxt >= 0 && sc02_arpa_front[nxt]) m |= SC02_CTX_BEFORE_FRONT;
+    if (nxt == SC02_ARPA_S) m |= SC02_CTX_BEFORE_S;
+    if (nxt == SC02_ARPA_W) m |= SC02_CTX_BEFORE_W;
+    if (nxt == SC02_ARPA_L) m |= SC02_CTX_BEFORE_L | (coda_next ? SC02_CTX_BEFORE_CODA_L : 0);
+    if (nxt == SC02_ARPA_R && coda_next) m |= SC02_CTX_BEFORE_CODA_R;
+    if (nxt < 0 || !sc02_arpa_vowel[nxt]) m |= SC02_CTX_CODA;
+    if (cfg->dark_l) m |= SC02_CTX_DARK;
+    if (nxt == SC02_ARPA_ER) m |= SC02_CTX_BEFORE_ER;
+    if (nxt == SC02_ARPA_R) m |= SC02_CTX_BEFORE_R;
+    return m;
+}
+
 static void say_phones(ob_t *o, const uint8_t *ph, int n, const sc02_text_cfg_t *cfg)
 {
     int i;
     for (i = 0; i < n; i++) {
-        unsigned idx = ph[i] & 0x3F, st = (ph[i] >> 6) & 1;
-        const char *s = sc02_arpa_map[idx][st ? 0 : 1];
-        int next_r = i + 1 < n && (ph[i + 1] & 0x3F) == SC02_ARPA_R;
-        int prev_v = i > 0 && sc02_arpa_vowel[ph[i - 1] & 0x3F];
-        int next_v = i + 1 < n && sc02_arpa_vowel[ph[i + 1] & 0x3F];
-        if (idx == SC02_ARPA_AO && next_r) s = "O";                               /* "or", "store": O rather than AW */
-        if (cfg->dark_l && idx == SC02_ARPA_L && prev_v && !next_v) s = "LF";     /* "full", "bell": the dark L */
-        ob_add(o, s);
+        unsigned idx = ph[i] & 0x3F, st = (ph[i] >> 6) & 1, have = contexts(ph, n, i, cfg), e;
+        for (e = sc02_map_start[idx]; e < sc02_map_start[idx + 1]; e++)
+            if ((have & sc02_map_entries[e].mask) == sc02_map_entries[e].mask) {
+                ob_add(o, (st || !sc02_arpa_vowel[idx]) ? sc02_map_entries[e].s : sc02_map_entries[e].u);   /* consonants: always s */
+                break;
+            }
     }
 }
 
@@ -179,7 +246,11 @@ static void say_number(ob_t *o, const char **pp, const sc02_text_cfg_t *cfg)
     while (*e >= '0' && *e <= '9') e++;
     n = (size_t)(e - s);
     if (n > 9 || (n > 1 && *s == '0')) {
-        for (; s < e; s++) say_lit(o, ONES[*s - '0'], cfg);           /* too long, or zero-padded: digit by digit */
+        /* too long, or zero-padded: digit by digit.  At most 18 digits per token so the token stays bounded; a longer run
+           is taken 9 at a time, always leaving 10 or more, so the rest is again read digit by digit. */
+        if (n > 18) { e = s + (n - 10 < 9 ? n - 10 : 9); }
+        for (; s < e; s++) say_lit(o, ONES[*s - '0'], cfg);
+        if (*e >= '0' && *e <= '9') { *pp = e; return; }               /* more digits follow: the next token */
     } else {
         unsigned v = 0;
         for (; s < e; s++) v = v * 10 + (unsigned)(*s - '0');
@@ -191,8 +262,10 @@ static void say_number(ob_t *o, const char **pp, const sc02_text_cfg_t *cfg)
         }
     }
     if (*e == '.' && e[1] >= '0' && e[1] <= '9') {                      /* 3.14 -> three point one four */
+        int k = 0;
         say_lit(o, "point", cfg);
-        for (e++; *e >= '0' && *e <= '9'; e++) say_lit(o, ONES[*e - '0'], cfg);
+        for (e++; *e >= '0' && *e <= '9'; e++)
+            if (k++ < SC02_TEXT_MAX_DECIMALS) say_lit(o, ONES[*e - '0'], cfg);   /* further decimals are skipped */
     }
     *pp = e;
 }

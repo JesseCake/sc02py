@@ -9,9 +9,14 @@ import sc02py
 
 class TestSc02py(unittest.TestCase):
     def test_text_to_phonemes(self):
-        self.assertEqual(sc02py.text_to_phonemes("Hello"), "HF EH L OU PA")
+        self.assertEqual(sc02py.text_to_phonemes("Hello"), "HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA")
         self.assertEqual(sc02py.text_to_phonemes("votrax", lookup={"votrax": "V OU T R AE1 K S"}), "V OU T R AE1 K S PA")
-        self.assertIn("TH R E", sc02py.text_to_phonemes("3"))
+        self.assertIn("TH.1 R.2 E.0", sc02py.text_to_phonemes("3"))
+
+    def test_duration_suffix(self):
+        self.assertGreater(len(sc02py.Voice().say_phonemes("AH.0")), len(sc02py.Voice().say_phonemes("AH.3")))
+        with self.assertRaises(sc02py.SC02Error):
+            sc02py.Voice().say_phonemes("AH.4")
 
     def test_phoneme_names(self):
         self.assertEqual(len(sc02py.PHONEMES), 64)

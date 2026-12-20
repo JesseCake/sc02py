@@ -35,14 +35,15 @@ typedef struct {
     sc02_row_t q[SC02_SEQ_DEPTH];
 } sc02_seq_t;
 
-/* attrs may be NULL for: rate 9, articulation 5, full amplitude, tone 0xE4, pitch about 100 Hz.  mode 0 means 3. */
+/* attrs may be NULL for: rate 10 (the data sheet's typical "A"), articulation 5, full amplitude, tone 0xE4, pitch about 100 Hz.  mode 0 means 3. */
 void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_t *attrs);
 
 /* Queue one row / one phoneme (built from attrs and dur).  false if the queue is full: render, then retry. */
 bool sc02_seq_push_row(sc02_seq_t *s, const sc02_row_t *row);
 bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme);
 
-/* Text: whitespace-separated tokens, each a phoneme name ("HF", "EH1", ":A", case-insensitive) or a setting
+/* Text: whitespace-separated tokens, each a phoneme name ("HF", "EH1", ":A", case-insensitive), optionally with its own
+   duration as the data book writes it ("EH1.1": DR bits 0..3, overriding @dur for that phoneme only), or a setting
      @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz>   @r1=<byte>  @r2=<0..15>
    Settings apply to the phonemes after them.  Commas count as spaces. */
 typedef enum {

@@ -4,12 +4,12 @@ A ctypes binding to the sc02 C library (https://github.com/JesseCake/sc02lib), t
 microcontroller, so it sounds identical and runs ~200x faster than real time.  pip compiles the C at install time.
 
     import sc02py
-    v = sc02py.Voice(pitch=100, rate=9)
+    v = sc02py.Voice(pitch=100, rate=10)
     v.play("Hello, this is a cloned Votrax.")          # sounddevice if installed, else aplay / pw-play / paplay / afplay
     v.save_wav("hello.wav", "Hello, this is a cloned Votrax.")
     pcm = v.say("Hello")                               # array('h') of 16-bit samples at v.out_rate
     pcm = v.say_phonemes("@pitch=110 HF EH1 L OU PA")  # the sequencer's own phoneme format
-    sc02py.text_to_phonemes("Hello")                   # 'HF EH L OU PA'
+    sc02py.text_to_phonemes("Hello")                   # 'HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA'
 
 Lower layers, one for one with the C API: Chip (sc02.h: registers, A/R, render) and Sequencer (sc02_seq.h).
 
@@ -284,10 +284,11 @@ class Voice:
     """Text in, audio out.  One Chip and one Sequencer; settings persist between calls (as @settings do on the chip).
 
     out_rate: sample rate in Hz.  pitch: Hz (the chip steps about a semitone near 100 Hz).  rate 0..15 (higher = faster).
-    dur 0..3 (0 longest).  artic 0..7, amp 0..15, tone 0..255.  strict_ar: see the README.  lookup: dict or function
+    dur 0..3 (0 longest): for phonemes without their own duration, which in English text means only the pauses between
+    words (the text layer gives every phoneme its own, e.g. EH1.1).  artic 0..7, amp 0..15, tone 0..255.  strict_ar: see the README.  lookup: dict or function
     word -> SC-02 phoneme string for words you want said your way.  word_gap/comma_gap/sentence_gap/dark_l: as sc02_text."""
 
-    def __init__(self, out_rate=22050, pitch=100, rate=9, dur=2, artic=None, amp=None, tone=None, strict_ar=False,
+    def __init__(self, out_rate=22050, pitch=100, rate=10, dur=2, artic=None, amp=None, tone=None, strict_ar=False,
                  xck_hz=0, pcm_gain=0.0, mode=3, lookup=None, word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None):
         self.out_rate = out_rate
         self.chip = Chip(out_rate, xck_hz, strict_ar, pcm_gain)
@@ -355,7 +356,7 @@ def play(pcm, rate):
         import numpy as np
         sd.play(np.frombuffer(bytes(pcm), dtype=np.int16), rate, blocking=True)
         return
-    except ImportError:
+    except (ImportError, OSError):     # not installed, or its PortAudio library is missing: try a player program
         pass
     raw = bytes(pcm)
     players = [
@@ -391,8 +392,8 @@ def _main(argv=None):
     ap.add_argument("--phonemes", action="store_true", help="the text is SC-02 phonemes (\"@pitch=110 HF EH1 L OU\")")
     ap.add_argument("--show", action="store_true", help="print the phonemes and exit")
     ap.add_argument("--pitch", type=float, default=100, help="Hz (default 100)")
-    ap.add_argument("--rate", type=int, default=9, help="0..15, higher is faster (default 9)")
-    ap.add_argument("--dur", type=int, default=2, help="0..3, 0 is longest (default 2)")
+    ap.add_argument("--rate", type=int, default=10, help="0..15, higher is faster (default 10)")
+    ap.add_argument("--dur", type=int, default=2, help="0..3, 0 is longest (default 2): phonemes without their own duration, so for English only the pauses between words")
     ap.add_argument("--out-rate", type=int, default=22050, help="sample rate (default 22050)")
     ap.add_argument("--strict", action="store_true", help="strict_ar (see README)")
     a = ap.parse_args(argv)

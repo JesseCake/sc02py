@@ -1,0 +1,11 @@
+#!/bin/sh
+# Say something with sc02py from this folder (after ./setup.sh).  Same options as the sc02py command:
+#   ./sc02say "Hello there."                  say it
+#   ./sc02say -o hello.wav "Hello there."     record it to a WAV file
+#   ./sc02say --help                          everything else
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ ! -x "$HERE/.venv/bin/sc02py" ]; then
+    echo "sc02say: not set up yet; run $HERE/setup.sh first" >&2
+    exit 1
+fi
+exec "$HERE/.venv/bin/sc02py" "$@"
