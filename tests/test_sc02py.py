@@ -9,9 +9,31 @@ import sc02py
 
 class TestSc02py(unittest.TestCase):
     def test_text_to_phonemes(self):
-        self.assertEqual(sc02py.text_to_phonemes("Hello"), "HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA")
-        self.assertEqual(sc02py.text_to_phonemes("votrax", lookup={"votrax": "V OU T R AE1 K S"}), "V OU T R AE1 K S PA")
-        self.assertIn("TH.1 R.2 E.0", sc02py.text_to_phonemes("3"))
+        self.assertEqual(sc02py.text_to_phonemes("Hello", intonation=0), "HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA")
+        self.assertEqual(sc02py.text_to_phonemes("Hello"),
+                         "@glide=5 @semi=-1 HF.1 UH3.2 @semi=+2 LF.1 O.2 @semi=-2 OU.1 U.3 PA")
+
+    def test_lowpass(self):
+        bright = sc02py.Voice().say_phonemes("S.0 S.0 S.0 S.0", floats=True)        # hiss: mostly above the cutoff
+        dull = sc02py.Voice(lowpass=2500).say_phonemes("S.0 S.0 S.0 S.0", floats=True)
+        self.assertEqual(len(bright), len(dull))
+        hf = lambda x: sum((x[i] - x[i - 1]) ** 2 for i in range(1, len(x)))
+        self.assertLess(hf(dull), 0.3 * hf(bright))
+        self.assertEqual(sc02py.Voice(lowpass=0).say("Hi"), sc02py.Voice().say("Hi"))
+
+    def test_intonation(self):
+        q = sc02py.text_to_phonemes("Are you going home?")
+        self.assertEqual(q.rsplit("@semi=", 1)[1].split()[0], "+4")          # a yes/no question ends high
+        w = sc02py.text_to_phonemes("Where are you going?")
+        self.assertEqual(w.rsplit("@semi=", 1)[1].split()[0], "-2")          # a wh-question ends low
+        self.assertIn("@semi=+8", sc02py.text_to_phonemes("Are you going home?", intonation=8))
+        with self.assertRaises(ValueError):
+            sc02py.text_to_phonemes("hi", intonation=40)
+        v = sc02py.Voice()                       # flat and intoned speech take the same time
+        flat = sc02py.Voice(intonation=0)
+        self.assertEqual(len(v.say("Are you going home?")), len(flat.say("Are you going home?")))
+        self.assertEqual(sc02py.text_to_phonemes("votrax", lookup={"votrax": "V OU T R AE1 K S"}, intonation=0), "V OU T R AE1 K S PA")
+        self.assertIn("TH.1 R.2 E.0", sc02py.text_to_phonemes("3", intonation=0))
 
     def test_duration_suffix(self):
         self.assertGreater(len(sc02py.Voice().say_phonemes("AH.0")), len(sc02py.Voice().say_phonemes("AH.3")))

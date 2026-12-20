@@ -3,6 +3,7 @@
    fast.  MIT. */
 #include "sc02_seq.h"
 
+#include <math.h>
 #include <string.h>
 
 #define MASK (SC02_SEQ_DEPTH - 1)
@@ -15,6 +16,41 @@ typedef char sc02_seq_depth_is_pow2[(SC02_SEQ_DEPTH & MASK) == 0 && SC02_SEQ_DEP
 #define LOAD_ACQ(p) (*(p))
 #define STORE_REL(p, v) (*(p) = (v))
 #endif
+
+static float regs_hz(const sc02_seq_t *s) { return sc02_regs_pitch(s->chip, s->attrs.r1, s->attrs.r2lo); }
+
+/* Set the pitch registers for hz within one bank of R2 bit 3 (inflection bit 11), keeping the glide field (R1 bits 2..0).
+   In mode 3 only R1's five pitch bits glide; bit 11 switches at once, so a change across it (near 60 Hz at 1 MHz) would leap
+   up to 2048 counts while the glide runs the other way: a squeal.  A tune therefore stays in the bank its @pitch chose. */
+static void set_pitch(sc02_seq_t *s, float hz)
+{
+    uint8_t glide = s->attrs.r1 & 7, best_r1 = 0, best_r2 = 0;
+    float best = 1e9f;
+    int hi, lo;
+    for (hi = 0; hi < 32; hi++)
+        for (lo = 0; lo < 8; lo++) {
+            uint8_t r1 = (uint8_t)(hi << 3), r2 = (uint8_t)((s->base_bank << 3) | lo);
+            float e = fabsf(logf(sc02_regs_pitch(s->chip, r1, r2) / hz));
+            if (e < best) { best = e; best_r1 = r1; best_r2 = r2; }
+        }
+    s->attrs.r1 = (uint8_t)(best_r1 | glide);
+    s->attrs.r2lo = best_r2;
+}
+
+/* @pitch: pick the bank (the upper one unless hz is well below its bottom, so the tune has room above), then the registers */
+static void set_base_pitch(sc02_seq_t *s, float hz)
+{
+    uint8_t r1, r2lo;
+    float bottom = sc02_regs_pitch(s->chip, 0, 8);           /* the lowest pitch with bit 11 set */
+    sc02_pitch_regs(s->chip, hz, &r1, &r2lo);                /* exact, either bank */
+    s->base_bank = hz >= bottom * 0.94f ? 1 : 0;             /* within a semitone of it: up, keeping the accents */
+    if (((r2lo >> 3) & 1) == s->base_bank) {
+        s->attrs.r1 = (uint8_t)((r1 & ~7u) | (s->attrs.r1 & 7));
+        s->attrs.r2lo = r2lo;
+    } else
+        set_pitch(s, hz);
+    s->base_hz = hz;
+}
 
 void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_t *attrs)
 {
@@ -31,6 +67,8 @@ void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_
         s->attrs.tone = 0xE4;
         sc02_pitch_regs(chip, 100.0f, &s->attrs.r1, &s->attrs.r2lo);
     }
+    s->base_hz = regs_hz(s);
+    s->base_bank = (uint8_t)((s->attrs.r2lo >> 3) & 1);
 }
 
 size_t sc02_seq_pending(const sc02_seq_t *s)
@@ -85,6 +123,14 @@ static bool apply_setting(sc02_seq_t *s, const char *key, size_t klen, const cha
 {
     unsigned v;
     float hz = 0.0f;
+    if (klen == 4 && !memcmp(key, "semi", 4)) {                  /* signed: +3, -2, 0 */
+        int neg = *val == '-';
+        if (*val == '+' || *val == '-') val++;
+        if (!parse_uint(val, &v) || v > 36) return false;
+        hz = s->base_hz * powf(2.0f, (neg ? -(float)v : (float)v) / 12.0f);
+        set_pitch(s, hz);                                         /* past the bank's ends: as far as it goes */
+        return true;
+    }
     if (!parse_uint(val, &v))
         return false;
     hz = (float)v;
@@ -93,10 +139,12 @@ static bool apply_setting(sc02_seq_t *s, const char *key, size_t klen, const cha
     else if (klen == 3 && !memcmp(key, "amp", 3) && v <= 15) s->attrs.amp = (uint8_t)v;
     else if (klen == 4 && !memcmp(key, "tone", 4) && v <= 255) s->attrs.tone = (uint8_t)v;
     else if (klen == 3 && !memcmp(key, "dur", 3) && v <= 3) s->dur = (uint8_t)v;
-    else if (klen == 2 && !memcmp(key, "r1", 2) && v <= 255) s->attrs.r1 = (uint8_t)v;
-    else if (klen == 2 && !memcmp(key, "r2", 2) && v <= 15) s->attrs.r2lo = (uint8_t)v;
-    else if (klen == 5 && !memcmp(key, "pitch", 5) && v >= 30 && v <= 2000)
-        sc02_pitch_regs(s->chip, hz, &s->attrs.r1, &s->attrs.r2lo);
+    else if (klen == 2 && !memcmp(key, "r1", 2) && v <= 255) { s->attrs.r1 = (uint8_t)v; s->base_hz = regs_hz(s); }
+    else if (klen == 2 && !memcmp(key, "r2", 2) && v <= 15) {
+        s->attrs.r2lo = (uint8_t)v; s->base_hz = regs_hz(s); s->base_bank = (uint8_t)((v >> 3) & 1);
+    }
+    else if (klen == 5 && !memcmp(key, "glide", 5) && v <= 7) s->attrs.r1 = (uint8_t)((s->attrs.r1 & ~7u) | v);
+    else if (klen == 5 && !memcmp(key, "pitch", 5) && v >= 30 && v <= 2000) set_base_pitch(s, hz);
     else return false;
     return true;
 }

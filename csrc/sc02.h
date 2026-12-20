@@ -67,6 +67,10 @@ bool sc02_request(const sc02_t *c);
 void sc02_set_xck(sc02_t *c, uint32_t xck_hz);
 /* Host feature, not chip behaviour: the next pitch change lands at once instead of gliding. */
 void sc02_set_snap_pitch(sc02_t *c, bool on);
+/* Host feature, not chip behaviour: a lowpass on the output, for the duller sound of the boards and speakers these chips
+   were heard through (the model itself is bright, up to the output's own limit).  hz is the cutoff (-6 dB; it falls 24 dB an
+   octave above it); 2500-4000 sounds like an old cabinet or toy.  0 turns it off (the default).  Takes effect at once. */
+void sc02_set_lowpass(sc02_t *c, float hz);
 /* Filter-clock ticks run so far (wraps at 2^32), for timestamping A/R. */
 uint32_t sc02_ticks(const sc02_t *c);
 
@@ -101,6 +105,8 @@ void sc02_power_on(sc02_t *c, unsigned mode, const sc02_attrs_t *a);
 /* Pick R1 / R2-low-bits for a pitch near hz in mode 3 (F0 = XCK / (8 (4096 - I)), I = bit11*2048 + (R1>>3)*64 +
    (R2 & 7)).  The chip's own pitch steps are about a semitone near 100 Hz.  Returns the pitch you actually get. */
 float sc02_pitch_regs(const sc02_t *c, float hz, uint8_t *r1, uint8_t *r2lo);
+/* The other way: the mode-3 pitch in Hz that R1 and R2's low bits ask for. */
+float sc02_regs_pitch(const sc02_t *c, uint8_t r1, uint8_t r2lo);
 
 #ifdef __cplusplus
 }

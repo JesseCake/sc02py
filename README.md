@@ -119,7 +119,9 @@ sc02py < story.txt                                        # a whole file
 | `--phonemes` | the text is SC-02 phonemes (see [The phoneme format](#the-phoneme-format)), not English |
 | `--pitch HZ` | voice pitch in Hz (default 100; the chip moves in steps of about a semitone) |
 | `--rate N` | speed, 0–15, higher is faster (default 10, the chip maker's typical setting) |
+| `--intonation N` | how much the voice rises and falls, in semitones (default 4; 0 is flat, 8 is lively). See [Intonation](#intonation). |
 | `--dur N` | 0–3, 0 longest (default 2): the length of phonemes that don't give their own. For English text that is only the pauses between words. |
+| `--lowpass HZ` | dull the sound like an old cabinet, board or toy speaker: a cutoff such as 3000 (default 0, off). See [Sounding older](#sounding-older). |
 | `--out-rate HZ` | sample rate of the audio (default 22050) |
 | `--strict` | strict A/R timing (see `strict_ar` in the C library's README) |
 
@@ -140,7 +142,7 @@ voice.save_wav("hello.wav", "Hello, this is a cloned Votrax.")
 voice.set(pitch=130)                                       # settings carry over to what's said next
 voice.play("Now a little higher.")
 
-print(sc02py.text_to_phonemes("Hello"))                    # HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA
+print(sc02py.text_to_phonemes("Hello", intonation=0))      # HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA
 ```
 
 **Getting the audio yourself:** `voice.say(text)` returns the samples as an `array('h')`: 16-bit mono at `voice.out_rate`
@@ -150,7 +152,7 @@ With numpy: `numpy.frombuffer(voice.say(text), dtype=numpy.int16)`. `sc02py.writ
 
 **Voice settings** (as `Voice(...)` arguments, or later with `voice.set(...)`): `pitch` (Hz), `rate` (0–15), `dur` (0–3),
 `artic` (0–7, how quickly sounds blend), `amp` (0–15, loudness), `tone` (0–255, the chip's filter clock: higher makes every
-formant higher and the voice smaller). `Voice(out_rate=..., strict_ar=...)` are fixed when the voice is made.
+formant higher and the voice smaller). `Voice(out_rate=..., strict_ar=..., intonation=...)` are fixed when the voice is made.
 
 **Your own pronunciations:** `Voice(lookup={"votrax": "V OU T R AE1 K S"})`, or a function that takes a word and returns a
 phoneme string, or `None` to leave the word to the built-in rules. Words arrive lower-case.
@@ -168,7 +170,7 @@ Tokens separated by spaces. **Phonemes** are the data book's names: `PA E E1 Y Y
 IU IU1 U U1 UH UH1 UH2 UH3 ER R R1 R2 L L1 LF W B D KV P T K HV HVC HF HFC HN Z S J SCH V F THV TH M N NG :A :OH :U :UH E2 LB`
 (`sc02py.PHONEMES` lists them; `PA` is a pause). A phoneme can carry its own duration, written as in the data book:
 `EH1.1`, where the digit is 0 (longest, about 100 ms at the default rate) to 3 (shortest, about 25 ms). **Settings** apply to
-everything after them: `@rate=0..15 @artic=0..7 @amp=0..15 @tone=0..255 @dur=0..3 @pitch=<Hz>`. Use `--show` (or
+everything after them: `@rate=0..15 @artic=0..7 @amp=0..15 @tone=0..255 @dur=0..3 @pitch=<Hz> @semi=<±semitones> @glide=0..7`. Use `--show` (or
 `text_to_phonemes`) on a sentence to see how the built-in rules spell things, then edit from there.
 
 ## Troubleshooting
@@ -193,10 +195,48 @@ pip uninstall sc02py
 
 With pipx: `pipx reinstall sc02py` and `pipx uninstall sc02py`. To remove a virtual environment, delete its folder.
 
+## Intonation
+
+The voice rises and falls the way 1980s rule-based synthesizers did it:
+
+- the pitch drifts down through each sentence, then starts again higher;
+- the stressed syllable of each important word goes up, while small words like "the", "of" and "you" stay low;
+- `.` ends low; `?` ends high, except after a question word ("Where are you going?" ends low, as people say it); a word before
+  a comma rises a little, as in "red, green, and blue".
+
+`--intonation N` (or `Voice(intonation=N)`, `text_to_phonemes(..., intonation=N)`) sets the range in semitones: 4 by default,
+0 for the old flat voice, 6–8 for a livelier one. It only changes pitch, never timing. It works on your `--pitch`, so a lower
+voice keeps the same tune. The rules don't understand the sentence, so they can't stress the word a person would choose.
+
+Very low voices have less room. The chip has a break in its pitch range near 60 Hz that a tune can't glide across, so with
+`--pitch 60` the voice can't fall below about 61 Hz, and below 57 Hz it can't rise above 59 Hz. From `--pitch 75` up there is
+room both ways.
+
+In phoneme strings the tune is written as `@semi=N`: semitones up (`+3`) or down (`-2`) from the last `@pitch`, with `@semi=0`
+going back to it. `@glide=0..7` sets how quickly the chip slides between pitches. `--show` prints them, so you can copy a
+sentence and adjust its tune by hand.
+
+## Sounding older
+
+The model is bright: it carries everything up to the top of the audio. The real chips were heard through simple output
+filters, small amplifiers and cheap speakers, which took the edge off. `--lowpass HZ` (or `Voice(lowpass=HZ)`, or
+`voice.chip.set_lowpass(HZ)` at any time) adds a steep lowpass filter at that cutoff:
+
+| `--lowpass` | sounds like |
+|---|---|
+| 0 | the bare chip (default) |
+| 4000 | a decent amplifier and speaker |
+| 3000 | an arcade cabinet or home computer speaker |
+| 2000 | a toy, or a voice through a wall |
+
+```
+./sc02say --lowpass 3000 --pitch 75 --intonation 5 "Intruder alert! Intruder alert!"
+```
+
 ## How it sounds, and what it isn't
 
-Flat and robotic, like the original. The text-to-phoneme stage uses simple rules plus a 1,800-word exception dictionary,
-so some words come out wrong. Stress sets each vowel's length, but there is no intonation. The phoneme choices and durations
+Robotic, like the original. The text-to-phoneme stage uses simple rules plus a 1,800-word exception dictionary,
+so some words come out wrong. Stress sets each vowel's length and the intonation (above). The phoneme choices and durations
 follow the chip maker's own programming guide. The C library's README explains what was tested and what wasn't. In short:
 the chip model matches its reference closely, and the phoneme choices have not yet been checked by ear.
 

@@ -74,7 +74,7 @@ _LOOKUP = C.CFUNCTYPE(C.c_void_p, C.c_char_p, C.c_void_p)
 
 class _TextCfg(C.Structure):
     _fields_ = [("word_gap", C.c_ubyte), ("comma_gap", C.c_ubyte), ("sentence_gap", C.c_ubyte), ("dark_l", C.c_ubyte),
-                ("user_lookup", _LOOKUP), ("user_ctx", C.c_void_p)]
+                ("intonation", C.c_byte), ("user_lookup", _LOOKUP), ("user_ctx", C.c_void_p)]
 
 
 def _sig(name, res, *args):
@@ -92,6 +92,7 @@ _read_reg = _sig("sc02_read_reg", C.c_uint, _P, C.c_uint)
 _request = _sig("sc02_request", C.c_bool, _P)
 _set_xck = _sig("sc02_set_xck", None, _P, C.c_uint32)
 _set_snap = _sig("sc02_set_snap_pitch", None, _P, C.c_bool)
+_set_lowpass = _sig("sc02_set_lowpass", None, _P, C.c_float)
 _ticks = _sig("sc02_ticks", C.c_uint32, _P)
 _render_f32 = _sig("sc02_render_f32", C.c_size_t, _P, _F32, C.c_size_t)
 _render_i16 = _sig("sc02_render_i16", C.c_size_t, _P, _I16, C.c_size_t)
@@ -165,6 +166,10 @@ class Chip:
 
     def set_snap_pitch(self, on):
         _set_snap(self._h, on)
+
+    def set_lowpass(self, hz):
+        """Dull the output like an old board and speaker: cutoff in Hz (2500-4000 sounds period), 0 or None for off."""
+        _set_lowpass(self._h, float(hz or 0))
 
     @property
     def ticks(self):
@@ -242,10 +247,13 @@ class Sequencer:
 
 # ------------------------------------------------------------------------------------------------------- text, made easy
 
-def _make_text_cfg(word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None, lookup=None):
+def _make_text_cfg(word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None, lookup=None, intonation=None):
     cfg = _TextCfg()
     _text_cfg_init(C.byref(cfg))
-    for k, v in (("word_gap", word_gap), ("comma_gap", comma_gap), ("sentence_gap", sentence_gap), ("dark_l", dark_l)):
+    if intonation is not None and not 0 <= intonation <= 36:
+        raise ValueError("intonation is a range in semitones, 0..36")
+    for k, v in (("word_gap", word_gap), ("comma_gap", comma_gap), ("sentence_gap", sentence_gap), ("dark_l", dark_l),
+                 ("intonation", intonation)):
         if v is not None:
             setattr(cfg, k, int(v))
     keep = []
@@ -266,10 +274,11 @@ def _make_text_cfg(word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None
     return cfg, (keep, keep_cb)
 
 
-def text_to_phonemes(text, *, word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None, lookup=None):
-    """English text -> the SC-02 phoneme string the sequencer reads ("HF EH1 LF OU PA").
-    lookup: a dict or a function word -> phoneme string (or None) to say chosen words your way; words arrive lower-case."""
-    cfg, _keep = _make_text_cfg(word_gap, comma_gap, sentence_gap, dark_l, lookup)
+def text_to_phonemes(text, *, word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None, lookup=None, intonation=None):
+    """English text -> the SC-02 phoneme string the sequencer reads ("HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA").
+    lookup: a dict or a function word -> phoneme string (or None) to say chosen words your way; words arrive lower-case.
+    intonation: the pitch range in semitones (default 4; 0 for one flat pitch), written as @semi=N tokens."""
+    cfg, _keep = _make_text_cfg(word_gap, comma_gap, sentence_gap, dark_l, lookup, intonation)
     src = text.encode("utf-8", "replace")
     cap = 256 + 64 * len(src)
     while True:
@@ -286,15 +295,19 @@ class Voice:
     out_rate: sample rate in Hz.  pitch: Hz (the chip steps about a semitone near 100 Hz).  rate 0..15 (higher = faster).
     dur 0..3 (0 longest): for phonemes without their own duration, which in English text means only the pauses between
     words (the text layer gives every phoneme its own, e.g. EH1.1).  artic 0..7, amp 0..15, tone 0..255.  strict_ar: see the README.  lookup: dict or function
-    word -> SC-02 phoneme string for words you want said your way.  word_gap/comma_gap/sentence_gap/dark_l: as sc02_text."""
+    word -> SC-02 phoneme string for words you want said your way.  lowpass: a cutoff in Hz to dull the output like the
+    boards and speakers these chips played through (2500-4000; default None, off).  intonation: the rise and fall of the voice, as a range in
+    semitones (default 4; 0 speaks on one pitch).  word_gap/comma_gap/sentence_gap/dark_l: as sc02_text."""
 
     def __init__(self, out_rate=22050, pitch=100, rate=10, dur=2, artic=None, amp=None, tone=None, strict_ar=False,
-                 xck_hz=0, pcm_gain=0.0, mode=3, lookup=None, word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None):
+                 xck_hz=0, pcm_gain=0.0, mode=3, lookup=None, word_gap=None, comma_gap=None, sentence_gap=None, dark_l=None,
+                 intonation=None, lowpass=None):
         self.out_rate = out_rate
         self.chip = Chip(out_rate, xck_hz, strict_ar, pcm_gain)
         self.seq = Sequencer(self.chip, mode)
+        self.chip.set_lowpass(lowpass)
         self.text_options = dict(word_gap=word_gap, comma_gap=comma_gap, sentence_gap=sentence_gap, dark_l=dark_l,
-                                 lookup=lookup)
+                                 lookup=lookup, intonation=intonation)
         self.set(pitch=pitch, rate=rate, dur=dur, artic=artic, amp=amp, tone=tone)
 
     def set(self, **settings):
@@ -394,11 +407,20 @@ def _main(argv=None):
     ap.add_argument("--pitch", type=float, default=100, help="Hz (default 100)")
     ap.add_argument("--rate", type=int, default=10, help="0..15, higher is faster (default 10)")
     ap.add_argument("--dur", type=int, default=2, help="0..3, 0 is longest (default 2): phonemes without their own duration, so for English only the pauses between words")
+    ap.add_argument("--intonation", type=int, default=4, metavar="SEMITONES",
+                    help="how much the voice rises and falls (default 4; 0 is flat, 8 is lively)")
+    ap.add_argument("--lowpass", type=float, default=0, metavar="HZ",
+                    help="dull the sound like an old cabinet or toy: a cutoff such as 3000 (default 0, off)")
     ap.add_argument("--out-rate", type=int, default=22050, help="sample rate (default 22050)")
     ap.add_argument("--strict", action="store_true", help="strict_ar (see README)")
     a = ap.parse_args(argv)
     text = " ".join(a.text) if a.text else sys.stdin.read()
-    v = Voice(out_rate=a.out_rate, pitch=a.pitch, rate=a.rate, dur=a.dur, strict_ar=a.strict)
+    for name, val, lo, hi in (("--rate", a.rate, 0, 15), ("--dur", a.dur, 0, 3), ("--intonation", a.intonation, 0, 36),
+                              ("--pitch", a.pitch, 30, 2000), ("--lowpass", a.lowpass, 0, 20000)):
+        if not lo <= val <= hi:
+            ap.error("%s must be %g..%g (got %g)" % (name, lo, hi, val))
+    v = Voice(out_rate=a.out_rate, pitch=a.pitch, rate=a.rate, dur=a.dur, strict_ar=a.strict, intonation=a.intonation,
+              lowpass=a.lowpass)
     if a.show:
         print(text if a.phonemes else v.phonemes(text))
         return 0

@@ -32,6 +32,8 @@ typedef struct {
     bool powered;
     bool silenced;       /* a PA has been written to end the utterance (render side only) */
     volatile uint8_t head, tail;
+    float base_hz;       /* the pitch @semi counts from: the last @pitch (or the initial pitch) */
+    uint8_t base_bank;   /* R2 bit 3 (inflection bit 11) for @pitch/@semi: they never change it, see apply_setting */
     sc02_row_t q[SC02_SEQ_DEPTH];
 } sc02_seq_t;
 
@@ -45,6 +47,9 @@ bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme);
 /* Text: whitespace-separated tokens, each a phoneme name ("HF", "EH1", ":A", case-insensitive), optionally with its own
    duration as the data book writes it ("EH1.1": DR bits 0..3, overriding @dur for that phoneme only), or a setting
      @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz>   @r1=<byte>  @r2=<0..15>
+     @semi=<-36..36>  pitch in semitones from the last @pitch (+3 three up, -2 two down, 0 back to it): what the text
+                      layer's intonation writes, so a later @pitch moves the whole tune
+     @glide=0..7      how fast the chip glides to a new pitch (R1 bits 2..0; 0 slowest, about 50 ms a semitone at rate 10)
    Settings apply to the phonemes after them.  Commas count as spaces. */
 typedef enum {
     SC02_SAY_OK = 0,

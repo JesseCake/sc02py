@@ -160,6 +160,11 @@ typedef struct {
     float fir_hist[2 * NTAPS];
     float h[HALF + 1];
     float pcm_gain;
+    float out_rate;
+    /* optional output lowpass (sc02_set_lowpass): two cascaded 2-pole Butterworth sections, transposed direct form II */
+    int lp_on;
+    float lp_b0, lp_b1, lp_b2, lp_a1, lp_a2;
+    float lp_z[2][2];
 } chip_t;
 
 typedef char sc02_state_fits[sizeof(chip_t) <= sizeof(sc02_t) ? 1 : -1];
@@ -388,6 +393,7 @@ void sc02_init(sc02_t *cc, const sc02_config_t *cfg)
     for (i = 0; i < 8; i++)
         c->carrier[i] = (float)(c8 * sin(2 * M_PI * i / 8.0) + c4 * sin(2 * M_PI * i / 4.0));
     c->fine_rate = (float)(out_rate * OS);
+    c->out_rate = (float)out_rate;
     /* as reference: below 40 kHz hold the cutoff at 90 % of the host Nyquist */
     firwin(c->h, SC02_OUTPUT_LOWPASS_HZ >= 0.5 * out_rate ? 0.45 * out_rate : SC02_OUTPUT_LOWPASS_HZ,
            out_rate * OS);
@@ -455,6 +461,28 @@ void sc02_set_xck(sc02_t *cc, uint32_t xck_hz)
         CHIP(cc)->xck = (float)xck_hz;
 }
 void sc02_set_snap_pitch(sc02_t *cc, bool on) { CHIP(cc)->snap_pitch = on; }
+
+void sc02_set_lowpass(sc02_t *cc, float hz)
+{
+    chip_t *c = CHIP(cc);
+    float w, cw, alpha, a0;
+    if (!(hz > 0.0f) || hz >= 0.45f * c->out_rate) {     /* off (or above what the output can carry anyway) */
+        c->lp_on = 0;
+        return;
+    }
+    /* each section: the RBJ cookbook lowpass with Q = 1/sqrt(2); two of them give 24 dB an octave above hz, -6 dB at hz */
+    w = 6.28318531f * hz / c->out_rate;
+    cw = cosf(w);
+    alpha = sinf(w) / (2.0f * 0.70710678f);
+    a0 = 1.0f + alpha;
+    c->lp_b0 = (1.0f - cw) / 2.0f / a0;
+    c->lp_b1 = (1.0f - cw) / a0;
+    c->lp_b2 = c->lp_b0;
+    c->lp_a1 = -2.0f * cw / a0;
+    c->lp_a2 = (1.0f - alpha) / a0;
+    if (!c->lp_on) memset(c->lp_z, 0, sizeof c->lp_z);
+    c->lp_on = 1;
+}
 uint32_t sc02_ticks(const sc02_t *cc) { return CCHIP(cc)->tick; }
 
 /* ---- the run loop ---------------------------------------------------------------------------------------------- */
@@ -496,8 +524,18 @@ static bool area_sample(chip_t *c, float v, float rem, float *out, size_t n, siz
         c->out_pos += take;
         rem -= take;
         if (c->out_pos >= 1.0f - EDGE) {
-            if (fir_push(c, c->out_acc, &y))
+            if (fir_push(c, c->out_acc, &y)) {
+                if (c->lp_on) {
+                    int k;
+                    for (k = 0; k < 2; k++) {
+                        float *z = c->lp_z[k], o = c->lp_b0 * y + z[0];
+                        z[0] = c->lp_b1 * y - c->lp_a1 * o + z[1];
+                        z[1] = c->lp_b2 * y - c->lp_a2 * o;
+                        y = o;
+                    }
+                }
                 out[(*nout)++] = y;
+            }
             c->out_acc = 0.0f;
             c->out_pos = 0.0f;
         }
@@ -808,4 +846,10 @@ float sc02_pitch_regs(const sc02_t *cc, float hz, uint8_t *r1, uint8_t *r2lo)
     *r1 = (uint8_t)(best_hi << 3);                       /* pitch glide field left at 0 */
     *r2lo = (uint8_t)best_lo;
     return c->xck / (SC02_PITCH_XCK_DIV * (4096.0f - (float)best_i));
+}
+
+float sc02_regs_pitch(const sc02_t *cc, uint8_t r1, uint8_t r2lo)
+{
+    int i = ((r2lo >> 3) & 1) * 2048 + (r1 >> 3) * 64 + (r2lo & 7);
+    return CCHIP(cc)->xck / (SC02_PITCH_XCK_DIV * (float)(4096 - i));
 }

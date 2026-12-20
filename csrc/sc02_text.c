@@ -9,11 +9,19 @@
 #define SC02_TEXT_MAX_DECIMALS 12   /* decimal digits spoken after "point" */
 
 /* ---- output buffer ----------------------------------------------------------------------------------------------- */
-typedef struct { char *p; size_t cap, len; int bad; } ob_t;
+/* the pitch plan for the word being spoken (semitones from the base pitch): see the intonation notes in sc02_map.py */
+enum { FIN_NONE, FIN_FALL, FIN_RISE };
+typedef struct { int B, P, fin, target; } plan_t;
 
-static void ob_add(ob_t *o, const char *s)
+typedef struct {
+    char *p; size_t cap, len; int bad;
+    sc02_text_state_t *st;   /* NULL: no intonation */
+    plan_t pl;
+} ob_t;
+
+static void ob_addn(ob_t *o, const char *s, size_t n)
 {
-    size_t n = strlen(s), sep = o->len ? 1 : 0;
+    size_t sep = o->len ? 1 : 0;
     if (!n) return;
     if (o->len + sep + n + 1 > o->cap) { o->bad = 1; return; }
     if (sep) o->p[o->len++] = ' ';
@@ -21,7 +29,22 @@ static void ob_add(ob_t *o, const char *s)
     o->len += n;
     o->p[o->len] = 0;
 }
+static void ob_add(ob_t *o, const char *s) { ob_addn(o, s, strlen(s)); }
 static void ob_gap(ob_t *o, unsigned n) { while (n--) ob_add(o, "PA"); }
+
+#define NO_SEMI 127
+static void ob_semi(ob_t *o, int v)                     /* "@semi=+3", unless the pitch is already there */
+{
+    char b[12], *q = b + 6;
+    int a = v < 0 ? -v : v;
+    if (!o->st || o->st->semi == v) return;
+    memcpy(b, "@semi=", 6);
+    if (v) *q++ = v < 0 ? '-' : '+';
+    if (a >= 10) *q++ = (char)('0' + a / 10);
+    *q++ = (char)('0' + a % 10);
+    ob_addn(o, b, (size_t)(q - b));
+    o->st->semi = (signed char)v;
+}
 
 /* ---- NRL rules --------------------------------------------------------------------------------------------------- */
 #define IS_VOW(c)  ((c) == 'A' || (c) == 'E' || (c) == 'I' || (c) == 'O' || (c) == 'U' || (c) == 'Y')
@@ -145,7 +168,8 @@ static int rules_word(const char *word, uint8_t *ph)
 }
 
 /* ---- exception dictionary ---------------------------------------------------------------------------------------- */
-/* entry: prefix length, suffix length, suffix letters, then one byte per phoneme: index | stress << 6 | (last ? 0x80 : 0) */
+/* entry: prefix length, suffix length, suffix letters, then one byte per phoneme: index | primary stress << 6 | (last ? 0x80 : 0),
+   or 40 + the vowel's place in sc02_vowel_list for a secondary-stressed vowel.  Decoded: bit 6 stressed, bit 7 secondary. */
 static int dict_word(const char *w, size_t wl, uint8_t *ph)
 {
     unsigned k = (unsigned)(w[0] - 'a');
@@ -164,7 +188,10 @@ static int dict_word(const char *w, size_t wl, uint8_t *ph)
         if (!c) c = (cl > wl) - (cl < wl);
         if (c == 0) {
             int np = 0;
-            do { ph[np++] = (uint8_t)(*p & 0x7F); } while (!(*p++ & 0x80) && np < MAX_PH);
+            do {
+                unsigned low = *p & 0x3F;                 /* 40.. : a vowel with secondary stress (bits 6 and 7 set here) */
+                ph[np++] = low >= 40 ? (uint8_t)(sc02_vowel_list[low - 40] | 0xC0) : (uint8_t)(*p & 0x7F);
+            } while (!(*p++ & 0x80) && np < MAX_PH);
             return np;
         }
         if (c > 0) return 0;                          /* sorted: we are past it */
@@ -198,99 +225,227 @@ static unsigned contexts(const uint8_t *ph, int n, int i, const sc02_text_cfg_t 
     return m;
 }
 
-static void say_phones(ob_t *o, const uint8_t *ph, int n, const sc02_text_cfg_t *cfg)
+/* one map string, with the pitch moved to target partway through it: after its first phoneme, or by halving a lone phoneme's
+   duration (X.0 -> X.2 X.2, X.1 -> X.2 X.3, X.2 -> X.3 X.3) */
+static void say_split(ob_t *o, const char *s, int target)
 {
-    int i;
+    const char *sp = strchr(s, ' ');
+    size_t n = strlen(s);
+    if (sp) { ob_addn(o, s, (size_t)(sp - s)); ob_semi(o, target); ob_add(o, sp + 1); return; }
+    if (n > 2 && s[n - 2] == '.' && s[n - 1] >= '0' && s[n - 1] <= '2') {
+        static const char HALF[3][2] = {{'2', '2'}, {'2', '3'}, {'3', '3'}};
+        char t[16];
+        int d = s[n - 1] - '0';
+        if (n < sizeof t) {
+            memcpy(t, s, n + 1);
+            t[n - 1] = HALF[d][0]; ob_add(o, t);
+            ob_semi(o, target);
+            t[n - 1] = HALF[d][1]; ob_add(o, t);
+            return;
+        }
+    }
+    ob_add(o, s);
+    ob_semi(o, target);
+}
+
+/* flat: no accent (a function word, or a word inside a number) */
+static void say_phones(ob_t *o, const uint8_t *ph, int n, int flat, const sc02_text_cfg_t *cfg)
+{
+    signed char at[MAX_PH];
+    int i, sv = -1, sv2 = -1, fv = -1, split = -1, split_to = 0;
+    if (o->st && n > 0) {
+        const plan_t *p = &o->pl;
+        int on, nv = -1;
+        for (i = 0; i < n; i++) {
+            at[i] = NO_SEMI;
+            if (!sc02_arpa_vowel[ph[i] & 0x3F]) continue;
+            if (fv < 0) fv = i;
+            if ((ph[i] & 0xC0) == 0x40 && sv < 0) sv = i;            /* primary stress */
+            if ((ph[i] & 0xC0) == 0xC0 && sv2 < 0) sv2 = i;          /* secondary */
+        }
+        if (sv < 0) sv = sv2 >= 0 ? sv2 : fv;
+        at[0] = (signed char)p->B;
+        if (sv >= 0) {
+            on = sv > 0 && !sc02_arpa_vowel[ph[sv - 1] & 0x3F] ? sv - 1 : sv;   /* the move starts on the consonant before */
+            for (i = sv + 1; i < n && nv < 0; i++) if (sc02_arpa_vowel[ph[i] & 0x3F]) nv = i;
+            if (p->fin == FIN_NONE) {
+                if (!flat) { at[on] = (signed char)p->P; if (sv + 1 < n) at[sv + 1] = (signed char)p->B; }
+            } else {
+                at[on] = (signed char)(p->fin == FIN_FALL ? p->P : p->B);
+                if (nv >= 0) at[sv + 1] = (signed char)p->target;            /* move over the syllables after it */
+                else { split = sv; split_to = p->target; }                  /* or within the stressed vowel itself */
+            }
+        }
+    }
     for (i = 0; i < n; i++) {
         unsigned idx = ph[i] & 0x3F, st = (ph[i] >> 6) & 1, have = contexts(ph, n, i, cfg), e;
+        if (o->st && at[i] != NO_SEMI) ob_semi(o, at[i]);
         for (e = sc02_map_start[idx]; e < sc02_map_start[idx + 1]; e++)
             if ((have & sc02_map_entries[e].mask) == sc02_map_entries[e].mask) {
-                ob_add(o, (st || !sc02_arpa_vowel[idx]) ? sc02_map_entries[e].s : sc02_map_entries[e].u);   /* consonants: always s */
+                const char *s = (st || !sc02_arpa_vowel[idx]) ? sc02_map_entries[e].s : sc02_map_entries[e].u;   /* consonants: always s */
+                if (i == split) say_split(o, s, split_to);
+                else ob_add(o, s);
                 break;
             }
     }
 }
 
 /* ---- words ------------------------------------------------------------------------------------------------------- */
-static void say_word(ob_t *o, const char *w, size_t wl, const sc02_text_cfg_t *cfg)
+static int in_list(const char *w, const char *const *list, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) if (!strcmp(w, list[i])) return 1;
+    return 0;
+}
+
+static void say_word(ob_t *o, const char *w, size_t wl, int flat, const sc02_text_cfg_t *cfg)
 {
     uint8_t ph[MAX_PH];
     int n;
     const char *u = cfg->user_lookup ? cfg->user_lookup(w, cfg->user_ctx) : NULL;
-    if (u) ob_add(o, u);
+    if (u) { ob_semi(o, o->pl.B); ob_add(o, u); }
     else {
         n = dict_word(w, wl, ph);
         if (!n) n = rules_word(w, ph);
-        say_phones(o, ph, n, cfg);
+        say_phones(o, ph, n, flat, cfg);
     }
     ob_gap(o, cfg->word_gap);
 }
-static void say_lit(ob_t *o, const char *w, const sc02_text_cfg_t *cfg) { say_word(o, w, strlen(w), cfg); }
 
 static const char *const ONES[20] = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
                                      "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"};
 static const char *const TENS[10] = {"", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"};
 
-static void say_below_1000(ob_t *o, unsigned v, const sc02_text_cfg_t *cfg)
+#define MAX_NUM_WORDS 48
+typedef struct { const char *w[MAX_NUM_WORDS]; int n; } words_t;
+static void add_w(words_t *ws, const char *w) { if (ws->n < MAX_NUM_WORDS) ws->w[ws->n++] = w; }
+
+static void below_1000(words_t *ws, unsigned v)
 {
-    if (v >= 100) { say_lit(o, ONES[v / 100], cfg); say_lit(o, "hundred", cfg); v %= 100; }
-    if (v >= 20)  { say_lit(o, TENS[v / 10], cfg); v %= 10; if (v) say_lit(o, ONES[v], cfg); }
-    else if (v)   say_lit(o, ONES[v], cfg);
+    if (v >= 100) { add_w(ws, ONES[v / 100]); add_w(ws, "hundred"); v %= 100; }
+    if (v >= 20)  { add_w(ws, TENS[v / 10]); v %= 10; if (v) add_w(ws, ONES[v]); }
+    else if (v)   add_w(ws, ONES[v]);
 }
 
-/* digits at *pp; consumes them (and a decimal part) */
-static void say_number(ob_t *o, const char **pp, const sc02_text_cfg_t *cfg)
+/* the words for the digits at *pp; consumes them (and a decimal part) */
+static void number_words(words_t *ws, const char **pp)
 {
     const char *s = *pp, *e = s;
     size_t n;
+    ws->n = 0;
     while (*e >= '0' && *e <= '9') e++;
     n = (size_t)(e - s);
     if (n > 9 || (n > 1 && *s == '0')) {
         /* too long, or zero-padded: digit by digit.  At most 18 digits per token so the token stays bounded; a longer run
            is taken 9 at a time, always leaving 10 or more, so the rest is again read digit by digit. */
         if (n > 18) { e = s + (n - 10 < 9 ? n - 10 : 9); }
-        for (; s < e; s++) say_lit(o, ONES[*s - '0'], cfg);
+        for (; s < e; s++) add_w(ws, ONES[*s - '0']);
         if (*e >= '0' && *e <= '9') { *pp = e; return; }               /* more digits follow: the next token */
     } else {
         unsigned v = 0;
         for (; s < e; s++) v = v * 10 + (unsigned)(*s - '0');
-        if (v == 0) say_lit(o, "zero", cfg);
+        if (v == 0) add_w(ws, "zero");
         else {
-            if (v >= 1000000) { say_below_1000(o, v / 1000000, cfg); say_lit(o, "million", cfg); v %= 1000000; }
-            if (v >= 1000)    { say_below_1000(o, v / 1000, cfg);    say_lit(o, "thousand", cfg); v %= 1000; }
-            if (v)            say_below_1000(o, v, cfg);
+            if (v >= 1000000) { below_1000(ws, v / 1000000); add_w(ws, "million"); v %= 1000000; }
+            if (v >= 1000)    { below_1000(ws, v / 1000);    add_w(ws, "thousand"); v %= 1000; }
+            if (v)            below_1000(ws, v);
         }
     }
     if (*e == '.' && e[1] >= '0' && e[1] <= '9') {                      /* 3.14 -> three point one four */
         int k = 0;
-        say_lit(o, "point", cfg);
+        add_w(ws, "point");
         for (e++; *e >= '0' && *e <= '9'; e++)
-            if (k++ < SC02_TEXT_MAX_DECIMALS) say_lit(o, ONES[*e - '0'], cfg);   /* further decimals are skipped */
+            if (k++ < SC02_TEXT_MAX_DECIMALS) add_w(ws, ONES[*e - '0']);   /* further decimals are skipped */
     }
     *pp = e;
 }
 
+/* ---- intonation -------------------------------------------------------------------------------------------------- */
+static int is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+
+/* After a word: how many words follow it before the sentence ends (stopping at 6), the punctuation straight after it
+   (',' for , ; :  '.' '!' '?'  'E' for the end of the text, 0 if another word comes first) and how the sentence ends
+   (0 if not within those 6 words). */
+static int look_ahead(const char *p, char *imm, char *endc)
+{
+    int k = 0, first = 1;
+    *imm = 0; *endc = 0;
+    for (;;) {
+        char c = *p;
+        if (!c || c == '.' || c == '!' || c == '?') {
+            c = c ? c : 'E';
+            if (first) *imm = c;
+            *endc = c;
+            return k;
+        }
+        if (c == ',' || c == ';' || c == ':') { if (first) *imm = ','; first = 0; p++; continue; }
+        if (is_letter(c)) { while (is_letter(*p) || (*p == '\'' && is_letter(p[1]))) p++; }
+        else if (is_digit(c)) { while (is_digit(*p) || (*p == '.' && is_digit(p[1]))) p++; }
+        else if (c == '&' || c == '%' || c == '@' || c == '+' || c == '=') p++;
+        else { p++; continue; }
+        first = 0;
+        if (++k >= 6) return k;
+    }
+}
+
+static void make_plan(ob_t *o, const char *after, const sc02_text_cfg_t *cfg)
+{
+    int R = cfg->intonation, h = R / 2, q = (R + 2) / 4, T, k;
+    char imm, endc;
+    plan_t *p = &o->pl;
+    if (!o->st) return;
+    k = look_ahead(after, &imm, &endc);
+    T = (h * (k < 5 ? k : 5) + 2) / 5;                     /* the top line: falls through the last five words */
+    p->B = T - q;
+    p->P = T + (endc == '!' ? R : h);
+    if (!imm)             { p->fin = FIN_NONE; p->target = 0; }
+    else if (imm == ',')  { p->fin = FIN_RISE; p->target = T + h; }
+    else if (imm == '?' && !o->st->wh) { p->fin = FIN_RISE; p->target = R; }
+    else                  { p->fin = FIN_FALL; p->target = -h; }
+}
+
+/* ---- public ------------------------------------------------------------------------------------------------------ */
 /* ---- public ------------------------------------------------------------------------------------------------------ */
 void sc02_text_cfg_init(sc02_text_cfg_t *cfg)
 {
     memset(cfg, 0, sizeof *cfg);
-    cfg->word_gap = 1; cfg->comma_gap = 2; cfg->sentence_gap = 4; cfg->dark_l = 1;
+    cfg->word_gap = 1; cfg->comma_gap = 2; cfg->sentence_gap = 4; cfg->dark_l = 1; cfg->intonation = 4;
 }
 
-static int is_letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static void say_symbol(ob_t *o, const char **s, const char *w, const sc02_text_cfg_t *cfg)
+{
+    (*s)++;
+    if (o->st) o->st->mid = 1;
+    make_plan(o, *s, cfg);
+    say_word(o, w, strlen(w), 0, cfg);
+}
 
-int sc02_text_next(const char **text, char *out, size_t cap, const sc02_text_cfg_t *cfg)
+int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_cfg_t *cfg, sc02_text_state_t *st)
 {
     sc02_text_cfg_t def;
     const char *s = *text;
     ob_t o;
+    sc02_text_state_t keep;
     if (!cfg) { sc02_text_cfg_init(&def); cfg = &def; }
     if (cap) out[0] = 0;
-    o.p = out; o.cap = cap; o.len = 0; o.bad = 0;
+    memset(&o, 0, sizeof o);
+    o.p = out; o.cap = cap;
+    if (st && cfg->intonation > 0) {
+        keep = *st;                                            /* restored if the token does not fit */
+        o.st = st;
+        if (!st->started) st->semi = NO_SEMI;
+    }
     for (;;) {
         char c = *s;
-        if (o.bad) return -1;
+        if (o.bad) break;
         if (!c) { *text = s; return 0; }
+        if (o.st && !o.st->started && (is_letter(c) || is_digit(c) || c == '&' || c == '%' || c == '@' || c == '+' || c == '=')) {
+            char g[] = "@glide=0";
+            g[7] = (char)('0' + SC02_INTONATION_GLIDE);
+            ob_add(&o, g);
+            o.st->started = 1;
+        }
         if (is_letter(c)) {
             char w[32]; size_t n = 0;
             while (is_letter(*s) || (*s == '\'' && n && is_letter(s[1]))) {
@@ -298,22 +453,48 @@ int sc02_text_next(const char **text, char *out, size_t cap, const sc02_text_cfg
                 s++;
             }
             w[n] = 0;
-            say_word(&o, w, n, cfg);
+            if (o.st && !o.st->mid) { o.st->mid = 1; o.st->wh = (unsigned char)in_list(w, sc02_wh_words, SC02_N_WH_WORDS); }
+            make_plan(&o, s, cfg);
+            say_word(&o, w, n, in_list(w, sc02_function_words, SC02_N_FUNCTION_WORDS), cfg);
             break;
         }
-        if (c >= '0' && c <= '9') { say_number(&o, &s, cfg); break; }
+        if (is_digit(c)) {
+            words_t ws;
+            int i;
+            if (o.st) o.st->mid = 1;
+            number_words(&ws, &s);
+            make_plan(&o, s, cfg);
+            for (i = 0; i < ws.n; i++) {
+                plan_t keep_pl = o.pl;
+                if (i < ws.n - 1) o.pl.fin = FIN_NONE;         /* only the last word takes the token's ending */
+                say_word(&o, ws.w[i], strlen(ws.w[i]), i < ws.n - 1 || o.pl.fin == FIN_NONE, cfg);
+                o.pl = keep_pl;
+            }
+            break;
+        }
         if (c == ',' || c == ';' || c == ':') { ob_gap(&o, cfg->comma_gap); s++; if (o.len) break; continue; }
-        if (c == '.' || c == '!' || c == '?') { ob_gap(&o, cfg->sentence_gap); s++; if (o.len) break; continue; }
-        if (c == '&') { say_lit(&o, "and", cfg); s++; break; }
-        if (c == '%') { say_lit(&o, "percent", cfg); s++; break; }
-        if (c == '@') { say_lit(&o, "at", cfg); s++; break; }
-        if (c == '+') { say_lit(&o, "plus", cfg); s++; break; }
-        if (c == '=') { say_lit(&o, "equals", cfg); s++; break; }
+        if (c == '.' || c == '!' || c == '?') {
+            if (o.st) o.st->mid = 0;
+            ob_gap(&o, cfg->sentence_gap); s++; if (o.len) break; continue;
+        }
+        if (c == '&') { say_symbol(&o, &s, "and", cfg); break; }
+        if (c == '%') { say_symbol(&o, &s, "percent", cfg); break; }
+        if (c == '@') { say_symbol(&o, &s, "at", cfg); break; }
+        if (c == '+') { say_symbol(&o, &s, "plus", cfg); break; }
+        if (c == '=') { say_symbol(&o, &s, "equals", cfg); break; }
         s++;                                                   /* space or anything else: skip */
     }
-    if (o.bad) return -1;                                      /* *text untouched: the caller can retry with more room */
+    if (o.bad) {                                               /* *text untouched: the caller can retry with more room */
+        if (o.st) *st = keep;
+        return -1;
+    }
     *text = s;
     return (int)o.len;
+}
+
+int sc02_text_next(const char **text, char *out, size_t cap, const sc02_text_cfg_t *cfg)
+{
+    return sc02_text_next_ex(text, out, cap, cfg, NULL);
 }
 
 long sc02_text_to_phonemes(const char *text, char *out, size_t cap, const sc02_text_cfg_t *cfg)
@@ -323,7 +504,9 @@ long sc02_text_to_phonemes(const char *text, char *out, size_t cap, const sc02_t
     int n;
     if (!cap) return -1;
     out[0] = 0;
-    while ((n = sc02_text_next(&text, tok, sizeof tok, cfg)) > 0) {
+    sc02_text_state_t st;
+    memset(&st, 0, sizeof st);
+    while ((n = sc02_text_next_ex(&text, tok, sizeof tok, cfg, &st)) > 0) {
         size_t sep = len ? 1 : 0;
         if (len + sep + (size_t)n + 1 > cap) return -1;
         if (sep) out[len++] = ' ';
