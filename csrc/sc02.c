@@ -30,6 +30,8 @@ enum { F1, F2, F3, NAS, VA, FA, NFIELDS };
 #define NTAPS SC02_FIR_TAPS
 #define HALF (NTAPS / 2)
 #define GN SC02_GLOTTAL_N
+#define SC02_BASS_HZ 300.0f        /* sc02_set_bass: the shelf's corner */
+#define SC02_BASS_MAKEUP 0.5f      /* and the fraction of the boost (in dB) taken off the whole, so peaks stay put */
 #define PENDING_MAX 32     /* writes held for a stop's end (the reference allows 256; a phoneme needs <= 6) */
 #define EDGE 1e-6f         /* the area sampler's "a fine sample is full" tolerance, in fine-sample periods */
 
@@ -165,6 +167,10 @@ typedef struct {
     int lp_on;
     float lp_b0, lp_b1, lp_b2, lp_a1, lp_a2;
     float lp_z[2][2];
+    /* optional bass boost (sc02_set_bass): a low shelf, then a gain that keeps the peaks where they were */
+    int bs_on;
+    float bs_b0, bs_b1, bs_b2, bs_a1, bs_a2, bs_g;
+    float bs_z[2];
 } chip_t;
 
 typedef char sc02_state_fits[sizeof(chip_t) <= sizeof(sc02_t) ? 1 : -1];
@@ -462,6 +468,29 @@ void sc02_set_xck(sc02_t *cc, uint32_t xck_hz)
 }
 void sc02_set_snap_pitch(sc02_t *cc, bool on) { CHIP(cc)->snap_pitch = on; }
 
+void sc02_set_bass(sc02_t *cc, float db)
+{
+    chip_t *c = CHIP(cc);
+    float A, w, cw, sw, alpha, sq, a0;
+    if (!(db > 0.0f)) { c->bs_on = 0; return; }
+    if (db > 24.0f) db = 24.0f;
+    /* the RBJ cookbook low shelf, shelf slope 1, at SC02_BASS_HZ */
+    A = powf(10.0f, db / 40.0f);
+    w = 6.28318531f * SC02_BASS_HZ / c->out_rate;
+    cw = cosf(w); sw = sinf(w);
+    alpha = sw / 2.0f * sqrtf(2.0f);
+    sq = 2.0f * sqrtf(A) * alpha;
+    a0 = (A + 1.0f) + (A - 1.0f) * cw + sq;
+    c->bs_b0 = A * ((A + 1.0f) - (A - 1.0f) * cw + sq) / a0;
+    c->bs_b1 = 2.0f * A * ((A - 1.0f) - (A + 1.0f) * cw) / a0;
+    c->bs_b2 = A * ((A + 1.0f) - (A - 1.0f) * cw - sq) / a0;
+    c->bs_a1 = -2.0f * ((A - 1.0f) + (A + 1.0f) * cw) / a0;
+    c->bs_a2 = ((A + 1.0f) + (A - 1.0f) * cw - sq) / a0;
+    c->bs_g = powf(10.0f, -db * SC02_BASS_MAKEUP / 20.0f);
+    if (!c->bs_on) memset(c->bs_z, 0, sizeof c->bs_z);
+    c->bs_on = 1;
+}
+
 void sc02_set_lowpass(sc02_t *cc, float hz)
 {
     chip_t *c = CHIP(cc);
@@ -525,6 +554,12 @@ static bool area_sample(chip_t *c, float v, float rem, float *out, size_t n, siz
         rem -= take;
         if (c->out_pos >= 1.0f - EDGE) {
             if (fir_push(c, c->out_acc, &y)) {
+                if (c->bs_on) {
+                    float o = c->bs_b0 * y + c->bs_z[0];
+                    c->bs_z[0] = c->bs_b1 * y - c->bs_a1 * o + c->bs_z[1];
+                    c->bs_z[1] = c->bs_b2 * y - c->bs_a2 * o;
+                    y = o * c->bs_g;
+                }
                 if (c->lp_on) {
                     int k;
                     for (k = 0; k < 2; k++) {

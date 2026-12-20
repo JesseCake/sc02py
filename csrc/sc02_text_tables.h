@@ -52,7 +52,6 @@ static const char *const sc02_function_words[87] = {"a","about","after","all","a
 #define SC02_N_FUNCTION_WORDS 87
 static const char *const sc02_wh_words[9] = {"how","what","when","where","which","who","whom","whose","why"};
 #define SC02_N_WH_WORDS 9
-#define SC02_INTONATION_GLIDE 5
 #define SC02_CTX_START (1u << 0)
 #define SC02_CTX_FINAL (1u << 1)
 #define SC02_CTX_AFTER_CONS (1u << 2)

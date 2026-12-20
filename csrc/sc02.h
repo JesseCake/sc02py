@@ -71,6 +71,10 @@ void sc02_set_snap_pitch(sc02_t *c, bool on);
    were heard through (the model itself is bright, up to the output's own limit).  hz is the cutoff (-6 dB; it falls 24 dB an
    octave above it); 2500-4000 sounds like an old cabinet or toy.  0 turns it off (the default).  Takes effect at once. */
 void sc02_set_lowpass(sc02_t *c, float hz);
+/* Host feature, not chip behaviour: a bass boost.  The chip's voice is a click per pitch period with very little energy at
+   the pitch itself, so even low pitches sound thin; this lifts everything below about 300 Hz by db (0 = off, the default; at
+   most 24; 6-12 is plenty) and turns the whole down by half as much so the loudest moments stay about as loud. */
+void sc02_set_bass(sc02_t *c, float db);
 /* Filter-clock ticks run so far (wraps at 2^32), for timestamping A/R. */
 uint32_t sc02_ticks(const sc02_t *c);
 

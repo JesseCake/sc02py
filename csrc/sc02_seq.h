@@ -49,7 +49,9 @@ bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme);
      @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz>   @r1=<byte>  @r2=<0..15>
      @semi=<-36..36>  pitch in semitones from the last @pitch (+3 three up, -2 two down, 0 back to it): what the text
                       layer's intonation writes, so a later @pitch moves the whole tune
-     @glide=0..7      how fast the chip glides to a new pitch (R1 bits 2..0; 0 slowest, about 50 ms a semitone at rate 10)
+     @glide=0..7      how fast the chip glides to a new pitch (R1 bits 2..0; 0 slowest).  @pitch sets it for you, so glides
+                      sound the same at any pitch (the chip's own speed in semitones doubles with the pitch); write @glide
+                      after @pitch to choose your own
    Settings apply to the phonemes after them.  Commas count as spaces. */
 typedef enum {
     SC02_SAY_OK = 0,

@@ -41,7 +41,7 @@ void sc02_text_cfg_init(sc02_text_cfg_t *cfg);   /* the defaults above; a NULL c
 
 /* What sc02_text_next_ex carries from one token to the next: zero it (= {0}) before the first token of a text. */
 typedef struct {
-    unsigned char started;   /* a token has been written */
+    unsigned char started;   /* the first token has been started */
     unsigned char mid;       /* inside a sentence */
     unsigned char wh;        /* this sentence started with a question word (who, what, where...) */
     signed char semi;        /* the last @semi written */

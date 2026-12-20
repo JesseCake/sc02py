@@ -37,6 +37,22 @@ static void set_pitch(sc02_seq_t *s, float hz)
     s->attrs.r2lo = best_r2;
 }
 
+/* The glide field for a base pitch.  The chip glides a fixed number of inflection counts per second, and a semitone is
+   fewer counts the higher the pitch, so one field glides twice as fast (in semitones) at twice the pitch.  This picks the
+   field that keeps glides near field 5 at 100 Hz (a 4-semitone move in about 60 ms at rate 10).  The multipliers are the
+   chip's (sc02_glide_field_mult in sc02_tables.h). */
+static uint8_t glide_for(float hz)
+{
+    static const float MULT[8] = {1.0f, 1.14285714f, 1.33333333f, 1.6f, 2.0f, 2.66666667f, 4.0f, 8.0f};
+    float want = 2.66666667f * 100.0f / hz, best = 1e9f;
+    uint8_t g = 0, k;
+    for (k = 0; k < 8; k++) {
+        float e = fabsf(logf(MULT[k] / want));
+        if (e < best) { best = e; g = k; }
+    }
+    return g;
+}
+
 /* @pitch: pick the bank (the upper one unless hz is well below its bottom, so the tune has room above), then the registers */
 static void set_base_pitch(sc02_seq_t *s, float hz)
 {
@@ -49,6 +65,7 @@ static void set_base_pitch(sc02_seq_t *s, float hz)
         s->attrs.r2lo = r2lo;
     } else
         set_pitch(s, hz);
+    s->attrs.r1 = (uint8_t)((s->attrs.r1 & ~7u) | glide_for(hz));     /* glides that sound the same at any pitch */
     s->base_hz = hz;
 }
 
@@ -69,6 +86,7 @@ void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_
     }
     s->base_hz = regs_hz(s);
     s->base_bank = (uint8_t)((s->attrs.r2lo >> 3) & 1);
+    if (!attrs) s->attrs.r1 = (uint8_t)((s->attrs.r1 & ~7u) | glide_for(s->base_hz));
 }
 
 size_t sc02_seq_pending(const sc02_seq_t *s)

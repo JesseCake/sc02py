@@ -11,7 +11,7 @@ class TestSc02py(unittest.TestCase):
     def test_text_to_phonemes(self):
         self.assertEqual(sc02py.text_to_phonemes("Hello", intonation=0), "HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA")
         self.assertEqual(sc02py.text_to_phonemes("Hello"),
-                         "@glide=5 @semi=-1 HF.1 UH3.2 @semi=+2 LF.1 O.2 @semi=-2 OU.1 U.3 PA")
+                         "@semi=-1 HF.1 UH3.2 @semi=+2 LF.1 O.2 @semi=-2 OU.1 U.3 PA")
 
     def test_lowpass(self):
         bright = sc02py.Voice().say_phonemes("S.0 S.0 S.0 S.0", floats=True)        # hiss: mostly above the cutoff
@@ -20,6 +20,13 @@ class TestSc02py(unittest.TestCase):
         hf = lambda x: sum((x[i] - x[i - 1]) ** 2 for i in range(1, len(x)))
         self.assertLess(hf(dull), 0.3 * hf(bright))
         self.assertEqual(sc02py.Voice(lowpass=0).say("Hi"), sc02py.Voice().say("Hi"))
+
+    def test_bass(self):
+        plain = sc02py.Voice().say("Boom", floats=True)
+        full = sc02py.Voice(bass=12).say("Boom", floats=True)
+        self.assertEqual(len(plain), len(full))
+        self.assertNotEqual(list(plain), list(full))
+        self.assertEqual(sc02py.Voice(bass=0).say("Hi"), sc02py.Voice().say("Hi"))
 
     def test_intonation(self):
         q = sc02py.text_to_phonemes("Are you going home?")

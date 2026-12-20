@@ -121,6 +121,8 @@ sc02py < story.txt                                        # a whole file
 | `--rate N` | speed, 0–15, higher is faster (default 10, the chip maker's typical setting) |
 | `--intonation N` | how much the voice rises and falls, in semitones (default 4; 0 is flat, 8 is lively). See [Intonation](#intonation). |
 | `--dur N` | 0–3, 0 longest (default 2): the length of phonemes that don't give their own. For English text that is only the pauses between words. |
+| `--tone N` | the size of the voice, 0–255 (default 228): lower moves every resonance down for a bigger, deeper voice (try 214–222); higher is smaller. See [A deeper voice](#a-deeper-voice). |
+| `--bass DB` | boost the low end for a fuller voice, in dB (default 0, off; 6–12 is plenty). See [A deeper voice](#a-deeper-voice). |
 | `--lowpass HZ` | dull the sound like an old cabinet, board or toy speaker: a cutoff such as 3000 (default 0, off). See [Sounding older](#sounding-older). |
 | `--out-rate HZ` | sample rate of the audio (default 22050) |
 | `--strict` | strict A/R timing (see `strict_ar` in the C library's README) |
@@ -212,8 +214,15 @@ Very low voices have less room. The chip has a break in its pitch range near 60 
 `--pitch 60` the voice can't fall below about 61 Hz, and below 57 Hz it can't rise above 59 Hz. From `--pitch 75` up there is
 room both ways.
 
+High voices get a rougher tune. The chip's pitch comes in steps, and the steps get wider as the pitch rises: under a
+semitone at 100 Hz, about two at 200 Hz, about four at 400 Hz. Each move is rounded to the nearest step, so up high some
+small moves disappear and others come out larger than asked. A smaller `--intonation` doesn't help much there; a lower
+`--pitch` does. (Glide speed is handled for you: `@pitch` picks the chip's glide setting so a slide takes about as long at
+any pitch.)
+
 In phoneme strings the tune is written as `@semi=N`: semitones up (`+3`) or down (`-2`) from the last `@pitch`, with `@semi=0`
-going back to it. `@glide=0..7` sets how quickly the chip slides between pitches. `--show` prints them, so you can copy a
+going back to it. `@glide=0..7` sets how quickly the chip slides between pitches;
+`@pitch` sets it to suit the pitch, so write `@glide` after `@pitch` to choose your own. `--show` prints them, so you can copy a
 sentence and adjust its tune by hand.
 
 ## Sounding older
@@ -231,6 +240,28 @@ filters, small amplifiers and cheap speakers, which took the edge off. `--lowpas
 
 ```
 ./sc02say --lowpass 3000 --pitch 75 --intonation 5 "Intruder alert! Intruder alert!"
+```
+
+## A deeper voice
+
+Lowering `--pitch` alone doesn't make the voice sound much deeper. Each cycle of the chip's voice is a sharp click that
+rings its resonances and dies away, with almost no energy at the pitch itself, so a low pitch sounds like a slow buzz.
+What makes a voice sound big is lower resonances, as from a longer throat. `--tone` sets that: it is the chip's filter
+clock, and every resonance moves with it (220 puts them about 20% lower, 214 about a third lower). Timing doesn't change.
+
+The pitch goes down to about 30 Hz. Around 60 Hz there is a break in the chip's pitch range that a tune can't glide
+across (see [Intonation](#intonation)), so for a very low voice use 50 or less rather than 60:
+
+```
+./sc02say --pitch 45 --tone 218 --lowpass 3000 "Intruder alert! Intruder alert!"
+```
+
+For more weight still, `--bass DB` (or `Voice(bass=DB)`) boosts everything below about 300 Hz and turns the rest down to
+match, so it is no louder overall and doesn't clip. 6 is a touch, 12 is a lot. The real chips had no such thing; it is
+there because it sounds good:
+
+```
+./sc02say --pitch 45 --tone 218 --bass 12 --lowpass 3000 "Intruder alert! Intruder alert!"
 ```
 
 ## How it sounds, and what it isn't

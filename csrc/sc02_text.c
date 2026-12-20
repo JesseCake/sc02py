@@ -434,18 +434,12 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
     if (st && cfg->intonation > 0) {
         keep = *st;                                            /* restored if the token does not fit */
         o.st = st;
-        if (!st->started) st->semi = NO_SEMI;
+        if (!st->started) { st->semi = NO_SEMI; st->started = 1; }
     }
     for (;;) {
         char c = *s;
         if (o.bad) break;
         if (!c) { *text = s; return 0; }
-        if (o.st && !o.st->started && (is_letter(c) || is_digit(c) || c == '&' || c == '%' || c == '@' || c == '+' || c == '=')) {
-            char g[] = "@glide=0";
-            g[7] = (char)('0' + SC02_INTONATION_GLIDE);
-            ob_add(&o, g);
-            o.st->started = 1;
-        }
         if (is_letter(c)) {
             char w[32]; size_t n = 0;
             while (is_letter(*s) || (*s == '\'' && n && is_letter(s[1]))) {
