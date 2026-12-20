@@ -125,6 +125,7 @@ sc02py < story.txt                                        # a whole file
 | `--bass DB` | boost the low end for a fuller voice, in dB (default 0, off; 6–12 is plenty). See [A deeper voice](#a-deeper-voice). |
 | `--lowpass HZ` | dull the sound like an old cabinet, board or toy speaker: a cutoff such as 3000 (default 0, off). See [Sounding older](#sounding-older). |
 | `--calibrate`, `--mimic WAV`, `--mask` | listen to your voice: see [Your voice](#your-voice-calibration-mimic-and-the-live-mask) |
+| `--midi WORDS` | play a list of words from a MIDI keyboard, one word per note: see [Playing words from MIDI](#playing-words-from-midi) |
 | `--out-rate HZ` | sample rate of the audio (default 22050) |
 | `--strict` | strict A/R timing (see `strict_ar` in the C library's README) |
 
@@ -297,6 +298,50 @@ following has only been checked against synthetic test voices so far.
 d, g) are guessed from a short silence followed by a burst, and often come out as the wrong stop. l, w and y are weak, and
 nasal sounds can turn into each other. Your timing, pitch and rhythm carry much of the meaning, so a listener follows
 better than the phonemes suggest. It has been tested on synthetic voices only, not yet on a real person's voice.
+
+## Playing words from MIDI
+
+Make a list of words, one per line, and play them from a MIDI keyboard. Each note says the next word in the list at that
+note's pitch, going round to the start again after the last word.
+
+```
+./sc02say --midi words.txt                          # the first MIDI keyboard it finds, out of the speakers
+./sc02say --midi words.txt --midi-ports             # list the MIDI inputs
+./sc02say --midi words.txt --midi-port launchkey    # pick one by part of its name
+./sc02say --midi words.txt -o take.wav              # record what you play (Ctrl-C to stop)
+./sc02say --midi words.txt --midi-file song.mid -o song.wav   # play a MIDI file through it instead
+```
+
+A word list (lines starting with `#` are comments):
+
+```
+# numbers
+[U.1 N.2 O.1]
+[D.2 O.1 S.1]
+[T.2 R.2 EH.1 S.1]
+[K.2 W.2 AH.1 T.2 R.2 O.1]
+hello
+```
+
+Lines can be English or SC-02 phonemes in brackets. English words are said with no intonation, because the notes are the
+tune. Phonemes give you exact control and suit words that aren't English.
+
+| control | what it does |
+|---|---|
+| note on | the next word, at the note's pitch (A = 440 Hz), as loud as the velocity |
+| a new note while a word plays | cuts it off and starts the next word at once |
+| note off | nothing: the word finishes. With `--gate`, letting go of the key cuts the word off |
+| mod wheel (CC 1) | speaking rate, live, even mid-word: `--mod-range 4,14` by default (0–15 possible) |
+| pitch bend | ±2 semitones by default (`--bend-range`) |
+
+`--rate` sets the speed before the mod wheel moves, and `--tone`, `--bass` and `--lowpass` work as usual. MIDI support
+needs `mido` and `python-rtmidi`; `./setup.sh` installs them, or use `pip install ".[midi]"`. On Linux, building
+`python-rtmidi` may need `libasound2-dev` first. A note reaches the sound in about 10 ms, plus your sound card's own delay.
+
+**Tuning.** The chip sets pitch in steps, and they get coarse higher up. From B0 (31 Hz, the lowest it can go; lower notes
+play as B0) up to C#3, every note is within a third of a semitone. Above that, some notes are up to a semitone off (C4
+comes out nearer B3), and above C5 they can be nearly three out. Play low: B0 to C#3 is in tune, and that range suits a
+robot voice anyway.
 
 ## Sounding older
 

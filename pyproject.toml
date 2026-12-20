@@ -20,6 +20,7 @@ dependencies = []
 
 [project.optional-dependencies]
 play = ["sounddevice", "numpy"]
+midi = ["mido", "python-rtmidi"]
 
 [project.urls]
 Homepage = "https://github.com/JesseCake/sc02py"

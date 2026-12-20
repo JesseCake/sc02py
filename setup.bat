@@ -35,6 +35,7 @@ if errorlevel 1 (
     echo ^(https://visualstudio.microsoft.com/visual-cpp-build-tools/^) with "Desktop development with C++", then run this again.
     exit /b 1
 )
+if defined EXTRA .venv\Scripts\python -m pip install --quiet ".[play,midi]" 2>nul || echo (MIDI support could not be installed; everything else works.)
 if exist build rmdir /s /q build
 
 .venv\Scripts\sc02py --show "Hello." >nul || exit /b 1

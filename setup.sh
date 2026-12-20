@@ -64,6 +64,9 @@ if ! .venv/bin/python -m pip install --quiet ".$EXTRA"; then
         fail "the install failed: see the messages above"
     fi
 fi
+if [ -n "$EXTRA" ] && ! .venv/bin/python -m pip install --quiet ".[play,midi]" 2>/dev/null; then
+    say "(MIDI support could not be installed; everything else works.  It needs python-rtmidi: see the README.)"
+fi
 rm -rf build src/*.egg-info
 
 # ---- check it

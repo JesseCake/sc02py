@@ -137,21 +137,43 @@ static bool parse_uint(const char *p, unsigned *v)
     return true;
 }
 
+/* a decimal number: digits, optionally a point and up to four more ("41.25") */
+static bool parse_num(const char *p, float *v)
+{
+    unsigned whole;
+    float frac = 0.0f, scale = 0.1f;
+    int k = 0;
+    if (!parse_uint(p, &whole))
+        return false;
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p == '.') {
+        for (p++; *p >= '0' && *p <= '9' && k < 4; p++, k++, scale *= 0.1f) frac += (float)(*p - '0') * scale;
+        if (*p || !k) return false;
+    }
+    *v = (float)whole + frac;
+    return true;
+}
+
 static bool apply_setting(sc02_seq_t *s, const char *key, size_t klen, const char *val)
 {
     unsigned v;
     float hz = 0.0f;
-    if (klen == 4 && !memcmp(key, "semi", 4)) {                  /* signed: +3, -2, 0 */
+    if (klen == 4 && !memcmp(key, "semi", 4)) {                  /* signed: +3, -2, 0, +0.5 */
         int neg = *val == '-';
+        float st;
         if (*val == '+' || *val == '-') val++;
-        if (!parse_uint(val, &v) || v > 36) return false;
-        hz = s->base_hz * powf(2.0f, (neg ? -(float)v : (float)v) / 12.0f);
+        if (!parse_num(val, &st) || st > 36.0f) return false;
+        hz = s->base_hz * powf(2.0f, (neg ? -st : st) / 12.0f);
         set_pitch(s, hz);                                         /* past the bank's ends: as far as it goes */
+        return true;
+    }
+    if (klen == 5 && !memcmp(key, "pitch", 5)) {                 /* Hz, decimals allowed */
+        if (!parse_num(val, &hz) || hz < 30.0f || hz > 2000.0f) return false;
+        set_base_pitch(s, hz);
         return true;
     }
     if (!parse_uint(val, &v))
         return false;
-    hz = (float)v;
     if (klen == 4 && !memcmp(key, "rate", 4) && v <= 15) s->attrs.rate = (uint8_t)v;
     else if (klen == 5 && !memcmp(key, "artic", 5) && v <= 7) s->attrs.artic = (uint8_t)v;
     else if (klen == 3 && !memcmp(key, "amp", 3) && v <= 15) s->attrs.amp = (uint8_t)v;
@@ -162,7 +184,6 @@ static bool apply_setting(sc02_seq_t *s, const char *key, size_t klen, const cha
         s->attrs.r2lo = (uint8_t)v; s->base_hz = regs_hz(s); s->base_bank = (uint8_t)((v >> 3) & 1);
     }
     else if (klen == 5 && !memcmp(key, "glide", 5) && v <= 7) s->attrs.r1 = (uint8_t)((s->attrs.r1 & ~7u) | v);
-    else if (klen == 5 && !memcmp(key, "pitch", 5) && v >= 30 && v <= 2000) set_base_pitch(s, hz);
     else return false;
     return true;
 }
@@ -292,9 +313,43 @@ static void write_row(sc02_t *c, const sc02_row_t *r)
     sc02_write(c, 0, r->r[0]);                           /* the phoneme loads last */
 }
 
+void sc02_seq_interrupt(sc02_seq_t *s)
+{
+    s->cut_at = LOAD_ACQ(&s->tail);
+    STORE_REL(&s->cut, (uint8_t)1);
+}
+
+void sc02_seq_apply_now(sc02_seq_t *s)
+{
+    sc02_row_t now = make_row(s, 0);
+    uint8_t i;
+    for (i = s->head; i != s->tail; i = (uint8_t)((i + 1) & MASK)) {     /* rows waiting: the new settings too */
+        s->q[i].r[1] = now.r[1]; s->q[i].r[2] = now.r[2]; s->q[i].r[3] = now.r[3]; s->q[i].r[4] = now.r[4];
+    }
+    if (s->powered) {
+        sc02_write(s->chip, 1, now.r[1]);
+        sc02_write(s->chip, 2, now.r[2]);
+        sc02_write(s->chip, 3, now.r[3]);
+        sc02_write(s->chip, 4, now.r[4]);
+    }
+}
+
+/* the consumer's side of sc02_seq_interrupt: drop the rows queued before it, start the next one now (or a pause) */
+static void take_cut(sc02_seq_t *s)
+{
+    sc02_row_t row;
+    STORE_REL(&s->cut, (uint8_t)0);
+    STORE_REL(&s->head, s->cut_at);
+    if (!s->powered) return;
+    if (pop_row(s, &row)) write_row(s->chip, &row);
+    else if (!s->silenced) { sc02_write(s->chip, 0, (3u << 6)); s->silenced = true; }
+}
+
 size_t sc02_seq_render_f32(sc02_seq_t *s, float *out, size_t n)
 {
     size_t done = 0;
+    if (LOAD_ACQ(&s->cut) && s->powered) take_cut(s);
+    else if (LOAD_ACQ(&s->cut)) { STORE_REL(&s->cut, (uint8_t)0); STORE_REL(&s->head, s->cut_at); }
     while (done < n) {
         sc02_row_t row;
         if (!s->powered) {

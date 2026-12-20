@@ -32,6 +32,7 @@ typedef struct {
     bool powered;
     bool silenced;       /* a PA has been written to end the utterance (render side only) */
     volatile uint8_t head, tail;
+    volatile uint8_t cut, cut_at; /* sc02_seq_interrupt: drop rows before cut_at at the next render */
     float base_hz;       /* the pitch @semi counts from: the last @pitch (or the initial pitch) */
     uint8_t base_bank;   /* R2 bit 3 (inflection bit 11) for @pitch/@semi: they never change it, see apply_setting */
     sc02_row_t q[SC02_SEQ_DEPTH];
@@ -46,8 +47,8 @@ bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme);
 
 /* Text: whitespace-separated tokens, each a phoneme name ("HF", "EH1", ":A", case-insensitive), optionally with its own
    duration as the data book writes it ("EH1.1": DR bits 0..3, overriding @dur for that phoneme only), or a setting
-     @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz>   @r1=<byte>  @r2=<0..15>
-     @semi=<-36..36>  pitch in semitones from the last @pitch (+3 three up, -2 two down, 0 back to it): what the text
+     @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz, decimals allowed>   @r1=<byte>  @r2=<0..15>
+     @semi=<-36..36>  pitch in semitones from the last @pitch (+3 three up, -2 two down, 0 back to it, +0.5): what the text
                       layer's intonation writes, so a later @pitch moves the whole tune
      @glide=0..7      how fast the chip glides to a new pitch (R1 bits 2..0; 0 slowest).  @pitch sets it for you, so glides
                       sound the same at any pitch (the chip's own speed in semitones doubles with the pitch); write @glide
@@ -71,6 +72,17 @@ size_t sc02_seq_pending(const sc02_seq_t *s);   /* rows queued, not yet written 
 size_t sc02_seq_space(const sc02_seq_t *s);
 /* The queue is empty and the last phoneme has finished: the utterance is over (the chip rests on PA). */
 bool sc02_seq_idle(const sc02_seq_t *s);
+
+/* Cut off what is playing: rows queued so far are dropped, and at the next render the next row pushed after this call
+   starts at once (not when the current phoneme ends); if none has been pushed by then, a pause starts at once.  For a
+   new note while a word is still sounding (interrupt, then push the new word), or for a gate's note-off (interrupt
+   alone).  Safe from the producer's side. */
+void sc02_seq_interrupt(sc02_seq_t *s);
+
+/* Apply the current attrs (after "@rate=..." or "@semi=..." with no phonemes) to the sound playing now and to every row
+   still queued, not just to phonemes pushed from here on.  For live controls: a mod wheel on the rate, pitch bend.
+   Call it from the thread that renders (it touches the queue and writes the chip). */
+void sc02_seq_apply_now(sc02_seq_t *s);
 
 /* Render exactly n samples.  Feeds the chip from the queue whenever A/R rises, rests on PA when the queue runs dry,
    and returns silence until the first push. */

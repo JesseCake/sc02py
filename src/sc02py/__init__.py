@@ -110,6 +110,8 @@ _seq_say_ex = _sig("sc02_seq_say_ex", C.c_int, _P, _P, C.POINTER(C.c_void_p), C.
 _seq_pending = _sig("sc02_seq_pending", C.c_size_t, _P)
 _seq_space = _sig("sc02_seq_space", C.c_size_t, _P)
 _seq_idle = _sig("sc02_seq_idle", C.c_bool, _P)
+_seq_interrupt = _sig("sc02_seq_interrupt", None, _P)
+_seq_apply_now = _sig("sc02_seq_apply_now", None, _P)
 _seq_render_f32 = _sig("sc02_seq_render_f32", C.c_size_t, _P, _F32, C.c_size_t)
 _seq_render_i16 = _sig("sc02_seq_render_i16", C.c_size_t, _P, _I16, C.c_size_t)
 _text_cfg_init = _sig("sc02_text_cfg_init", None, C.POINTER(_TextCfg))
@@ -245,6 +247,15 @@ class Sequencer:
     def idle(self):
         """The queue is empty and the last phoneme has finished."""
         return _seq_idle(self._h)
+
+    def interrupt(self):
+        """Cut off what is playing: queued rows are dropped and the next phoneme pushed starts at once at the next
+        render (or, if none is pushed, a pause starts at once)."""
+        _seq_interrupt(self._h)
+
+    def apply_now(self):
+        """Apply settings just given with say("@rate=12") to the sound playing now and to the rows still queued."""
+        _seq_apply_now(self._h)
 
     def render(self, n, floats=False):
         return _render(_seq_render_f32 if floats else _seq_render_i16, self._h, n, floats)
@@ -440,7 +451,18 @@ def _main(argv=None):
                    help="relative (default): the chip's pitch moves as yours does, around --pitch; off: one pitch")
     g.add_argument("--follow-scale", type=float, default=1.0, metavar="X",
                    help="how much of your pitch movement to copy (default 1.0; 0.5 half, 2 double)")
+    m = ap.add_argument_group("MIDI: each note says the next word of a list, at its pitch (needs pip install '.[midi]')")
+    m.add_argument("--midi", metavar="WORDS", help="a word list (one per line: English, or [PHONEMES]); play it from a "
+                   "MIDI keyboard.  The mod wheel sets the speed, pitch bend bends")
+    m.add_argument("--midi-port", metavar="NAME", help="which MIDI input (part of its name; default the first keyboard)")
+    m.add_argument("--midi-ports", action="store_true", help="list the MIDI inputs and stop")
+    m.add_argument("--midi-file", metavar="MID", help="play this MIDI file instead of a keyboard (with -o to keep it)")
+    m.add_argument("--gate", action="store_true", help="releasing the key cuts the word off (default: it finishes)")
+    m.add_argument("--mod-range", default="4,14", metavar="LO,HI", help="the rate the mod wheel spans (default 4,14)")
+    m.add_argument("--bend-range", type=float, default=2.0, metavar="SEMITONES", help="pitch bend's reach (default 2)")
     a = ap.parse_args(argv)
+    if a.midi_ports or a.midi:
+        return _midi_main(a, ap)
     if a.script:
         from . import listen
         print(listen.script_text())
@@ -464,6 +486,37 @@ def _main(argv=None):
         else:
             v.play(text, phonemes=a.phonemes)
     except SC02Error as e:
+        print("sc02py: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _midi_main(a, ap):
+    from . import midi
+    try:
+        if a.midi_ports:
+            print("\n".join(midi.list_ports()) or "(no MIDI inputs)")
+            return 0
+        try:
+            lo, hi = (int(x) for x in a.mod_range.split(","))
+        except ValueError:
+            ap.error("--mod-range is two numbers, LO,HI (e.g. 4,14)")
+        if not (0 <= lo <= 15 and 0 <= hi <= 15):
+            ap.error("--mod-range values must be 0..15")
+        p = midi.WordPlayer(midi.load_words(a.midi), out_rate=48000, rate_range=(lo, hi), gate=a.gate,
+                            bend_range=a.bend_range, tone=a.tone, bass=a.bass, lowpass=a.lowpass, start_rate=a.rate)
+        if a.midi_file:
+            out = midi.render_midi_file(p, a.midi_file)
+        else:
+            out = midi.run_live(p, port=a.midi_port, wav=a.out, show=True)
+        if out is not None and (a.out or a.midi_file):
+            pcm = array.array("h", (int(max(-1.0, min(1.0, v)) * 32767) for v in out))
+            if a.out:
+                write_wav(a.out, pcm, 48000)
+                print("%s: %.2f s at 48000 Hz" % (a.out, len(pcm) / 48000.0))
+            else:
+                play(pcm, 48000)
+    except (SC02Error, OSError) as e:
         print("sc02py: %s" % e, file=sys.stderr)
         return 1
     return 0
