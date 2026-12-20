@@ -425,7 +425,28 @@ def _main(argv=None):
                     help="dull the sound like an old cabinet or toy: a cutoff such as 3000 (default 0, off)")
     ap.add_argument("--out-rate", type=int, default=22050, help="sample rate (default 22050)")
     ap.add_argument("--strict", action="store_true", help="strict_ar (see README)")
+    g = ap.add_argument_group("your voice (needs numpy; see the README's 'Your voice' section)")
+    g.add_argument("--calibrate", action="store_true",
+                   help="learn your voice: say a short list of sounds into the microphone (or give --from)")
+    g.add_argument("--from", dest="from_wav", metavar="WAV", help="with --calibrate: a recording of the script instead")
+    g.add_argument("--script", action="store_true", help="print the calibration script, to record it yourself")
+    g.add_argument("--mimic", metavar="WAV", help="say what this recording of you says, with its timing and your pitch")
+    g.add_argument("--mask", nargs="?", const=True, metavar="WAV",
+                   help="live: speak into the microphone and the chip says it back (use headphones).  With a WAV file, "
+                        "run the mask on that instead (with -o to keep the result)")
+    g.add_argument("--device", help="with --mask: the sound device (a number or part of a name; see python -m sounddevice)")
+    g.add_argument("--profile", metavar="FILE", help="where your voice profile is kept (default %s)" % _profile_hint())
+    g.add_argument("--follow", choices=("relative", "off"), default="relative",
+                   help="relative (default): the chip's pitch moves as yours does, around --pitch; off: one pitch")
+    g.add_argument("--follow-scale", type=float, default=1.0, metavar="X",
+                   help="how much of your pitch movement to copy (default 1.0; 0.5 half, 2 double)")
     a = ap.parse_args(argv)
+    if a.script:
+        from . import listen
+        print(listen.script_text())
+        return 0
+    if a.calibrate or a.mimic or a.mask:
+        return _listen_main(a, ap)
     text = " ".join(a.text) if a.text else sys.stdin.read()
     for name, val, lo, hi in (("--rate", a.rate, 0, 15), ("--dur", a.dur, 0, 3), ("--intonation", a.intonation, 0, 36),
                               ("--pitch", a.pitch, 30, 2000), ("--lowpass", a.lowpass, 0, 20000), ("--bass", a.bass, 0, 24), ("--tone", 228 if a.tone is None else a.tone, 0, 255)):
@@ -444,6 +465,62 @@ def _main(argv=None):
             v.play(text, phonemes=a.phonemes)
     except SC02Error as e:
         print("sc02py: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _profile_hint():
+    try:
+        from . import listen
+        return listen.default_profile_path()
+    except ImportError:
+        return "~/.config/sc02py/voice.json"
+
+
+def _listen_main(a, ap):
+    try:
+        from . import listen
+    except ImportError as e:
+        print("sc02py: listening needs numpy (./setup.sh installs it, or pip install numpy): %s" % e, file=sys.stderr)
+        return 1
+    path = a.profile or listen.default_profile_path()
+    try:
+        if a.calibrate:
+            prof = listen.calibrate_from_wav(a.from_wav) if a.from_wav else listen.calibrate_live()
+            listen.save_profile(prof, path)
+            print("Saved your voice to %s (your normal pitch: %.0f Hz)." % (path, prof["f0"]))
+            return 0
+        if not 0 <= a.follow_scale <= 4:
+            ap.error("--follow-scale must be 0..4")
+        prof = listen.load_profile(path)
+        if a.mask:
+            kw = dict(pitch=a.pitch, follow=a.follow, scale=a.follow_scale, tone=a.tone, bass=a.bass, lowpass=a.lowpass)
+            if a.mask is True:
+                dev = int(a.device) if a.device and a.device.isdigit() else a.device
+                listen.mask_live(prof, device=dev, **kw)
+                return 0
+            y = listen.mask_wav(a.mask, prof, **kw)
+            pcm = array.array("h", (listen.np.clip(y, -1, 1) * 32767).astype("int16").tobytes())
+            if a.out:
+                write_wav(a.out, pcm, 48000)
+                print("%s: %.2f s at 48000 Hz" % (a.out, len(pcm) / 48000.0))
+            else:
+                play(pcm, 48000)
+            return 0
+        ph, _ = listen.mimic_wav(a.mimic, prof, rate=a.rate, follow=a.follow, scale=a.follow_scale)
+        v = Voice(out_rate=a.out_rate, pitch=a.pitch, rate=a.rate, dur=a.dur, strict_ar=a.strict, lowpass=a.lowpass,
+                  tone=a.tone, bass=a.bass)
+        if a.show:
+            print(ph)
+        elif a.out:
+            print("%s: %.2f s at %d Hz" % (a.out, v.save_wav(a.out, ph, phonemes=True), a.out_rate))
+        else:
+            v.play(ph, phonemes=True)
+    except (listen.ListenError, SC02Error, OSError, EOFError) as e:
+        print("sc02py: %s" % e, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nsc02py: stopped", file=sys.stderr)
         return 1
     return 0
 

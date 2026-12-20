@@ -124,6 +124,7 @@ sc02py < story.txt                                        # a whole file
 | `--tone N` | the size of the voice, 0–255 (default 228): lower moves every resonance down for a bigger, deeper voice (try 214–222); higher is smaller. See [A deeper voice](#a-deeper-voice). |
 | `--bass DB` | boost the low end for a fuller voice, in dB (default 0, off; 6–12 is plenty). See [A deeper voice](#a-deeper-voice). |
 | `--lowpass HZ` | dull the sound like an old cabinet, board or toy speaker: a cutoff such as 3000 (default 0, off). See [Sounding older](#sounding-older). |
+| `--calibrate`, `--mimic WAV`, `--mask` | listen to your voice: see [Your voice](#your-voice-calibration-mimic-and-the-live-mask) |
 | `--out-rate HZ` | sample rate of the audio (default 22050) |
 | `--strict` | strict A/R timing (see `strict_ar` in the C library's README) |
 
@@ -242,6 +243,60 @@ Two kinds of markup work in English text:
 ```
 
 In a shell, keep the text in quotes so `*` and `[` reach sc02say as they are.
+
+## Your voice: calibration, mimic and the live mask
+
+> **Not tested thoroughly yet.** Calibration, `--mimic`, `--mask` and pitch following (`--follow`) are new. So far they have
+> only been tried on synthetic voices, never on a real person's voice, and the live mask has not been run on a real
+> microphone. Expect rough edges, and treat the settings and descriptions below as a first version.
+
+sc02py can listen to you and turn your voice into SC-02 speech: what you say, how long you hold each sound, and how your
+pitch moves. There is no speech recognition model and nothing goes online. It measures the sound (loudness, pitch, the
+shape of the spectrum) and compares it with recordings of your own voice that you make once. This needs numpy, which
+`./setup.sh` installs, and a microphone for the live parts.
+
+**1. Calibrate once.** You say 22 short items: eleven vowel words ("heed", "hid", "head"...) and eleven held sounds
+("sss", "mmm", a breathy "hhh"...). That teaches it your voice and your normal pitch.
+
+```
+./sc02say --calibrate                     # live: it shows each item, you press Enter and say it
+./sc02say --script                        # or print the script, record yourself reading it...
+./sc02say --calibrate --from take.wav     # ...and calibrate from that recording
+```
+
+For a recording, leave about a second of silence before the first item and between items; it splits the recording at the
+silences and expects exactly 22 pieces. Your profile is saved to `~/.config/sc02py/voice.json` (`--profile FILE` to keep
+several). Calibrate again with the microphone you will use, in a quiet room.
+
+**2. Mimic a recording.**
+
+```
+./sc02say --mimic me.wav                  # say what me.wav says
+./sc02say --mimic me.wav --show           # print the phonemes it heard, with your timing and pitch
+./sc02say --mimic me.wav -o robot.wav --pitch 50 --tone 218
+```
+
+The phoneme string from `--show` can be edited and spoken with `--phonemes`, or sent to a Pico.
+
+**3. The live mask.** Speak, and the chip says it back as you go, about a tenth of a second behind.
+
+```
+./sc02say --mask --pitch 50 --tone 218 --lowpass 3000
+./sc02say --mask take.wav -o masked.wav   # the same thing on a recording
+```
+
+Use headphones, or the microphone will hear the chip and feed back. `--device N` picks a sound device (list them with
+`.venv/bin/python -m sounddevice`). Your loudness carries over too, so speaking quietly makes it quieter.
+
+**Pitch.** By default only your pitch *movement* is copied. Your normal pitch (from calibration) becomes `--pitch`, and
+when your voice goes up three semitones the chip does too. `--follow-scale 0.5` copies half your movement and 2 doubles it;
+`--follow off` keeps the chip on one pitch. Movement is limited to 12 semitones either way so a squeak can't send it flying. This
+following has only been checked against synthetic test voices so far.
+
+**What to expect.** Vowels, hiss sounds (s, sh, f), m, n and breaks between words come through well. Stops (p, t, k, b,
+d, g) are guessed from a short silence followed by a burst, and often come out as the wrong stop. l, w and y are weak, and
+nasal sounds can turn into each other. Your timing, pitch and rhythm carry much of the meaning, so a listener follows
+better than the phonemes suggest. It has been tested on synthetic voices only, not yet on a real person's voice.
 
 ## Sounding older
 
