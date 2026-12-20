@@ -1,8 +1,8 @@
-sc02py is a Python binding (MIT, see LICENSE) to the sc02 C library, https://github.com/JesseCake/sc02lib.
+sc02py is a Python binding (MIT, Copyright (c) 2026 Jesse Stevens; see LICENSE) to the sc02 C library, https://github.com/JesseCake/sc02lib.
 
 csrc/ holds a copy of that library (csrc/VENDORED says which revision); it is compiled into the installed package.
 Its notices apply to this package too and travel with it:
   csrc/LICENSE          MIT: the chip model, ported from tgeczy/ssi263-speech (Tamas Geczy)
-  csrc/NOTICE           where the model, the ROM table and the text rules come from
+  csrc/NOTICE           where the model, the ROM table, the text rules and the dictionary's word choice come from
   csrc/CMUDICT_LICENSE  the pronunciation dictionary in csrc/sc02_text_tables.h (from CMUdict)
   csrc/MAME_LICENSE     the glottal wave values in csrc/sc02_tables.h (from MAME, BSD-3-Clause)

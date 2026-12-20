@@ -1,4 +1,4 @@
-sc02 reimplements the chip model of tgeczy/ssi263-speech (https://github.com/tgeczy/ssi263-speech),
+sc02 (MIT, Copyright (c) 2026 Jesse Stevens; see LICENSE) reimplements the chip model of tgeczy/ssi263-speech (https://github.com/tgeczy/ssi263-speech),
 MIT licence, Copyright (c) 2026 Tamas Geczy (see LICENSE).  Its engine is the work of that project; this
 library freezes its default parameters, moves it to single-precision float and cycle-counted timers, and wraps it
 as a small C library.  Behavioural fixes belong in the reference first.
@@ -25,5 +25,10 @@ Text layer (sc02_text, tools/*.py):
   - The exception dictionary in src/sc02_text_tables.h is generated from CMUdict, Copyright (C) 1993-2015 Carnegie Mellon
     University.  Its licence requires its notice to travel with source and binary redistributions: it is in
     CMUDICT_LICENSE and must be kept with any copy of this library that contains those tables.
-  - Word frequencies used to choose which words get dictionary entries come from the Python `wordfreq` package, at generation time only.
+  - Which words get dictionary entries was chosen by how common they are, using word frequencies from wordfreq by Robyn
+    Speer (https://github.com/rspeer/wordfreq), at generation time only.  None of wordfreq's code or data files is included
+    here; only the choice of words follows from it.  wordfreq's code is under the Apache 2.0 licence and its data under
+    Creative Commons Attribution-ShareAlike 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).  Its data is built from
+    sources including Google Books Ngrams (http://books.google.com/ngrams), Wikipedia, OpenSubtitles
+    (http://www.opensubtitles.org/), the SUBTLEX word lists of Marc Brysbaert et al., the Leeds Internet Corpus and ParaCrawl.
 

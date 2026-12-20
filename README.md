@@ -406,5 +406,5 @@ a Python extension.
 
 ## Licence
 
-MIT (`LICENSE`). The bundled C library carries notices that apply to this package too: see `NOTICE`, and `csrc/NOTICE`,
+MIT (`LICENSE`): Copyright (c) 2026 Jesse Stevens, and Tamas Geczy for the chip model. The bundled C library carries notices that apply to this package too: see `NOTICE`, and `csrc/NOTICE`,
 `csrc/CMUDICT_LICENSE` and `csrc/MAME_LICENSE`.
