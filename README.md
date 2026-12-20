@@ -225,6 +225,24 @@ going back to it. `@glide=0..7` sets how quickly the chip slides between pitches
 `@pitch` sets it to suit the pitch, so write `@glide` after `@pitch` to choose your own. `--show` prints them, so you can copy a
 sentence and adjust its tune by hand.
 
+## Emphasis and inline phonemes
+
+Two kinds of markup work in English text:
+
+- **`*word*`** emphasises a word, or `*several words*`: a bigger rise in pitch, a longer stressed vowel, and no stress on
+  anything after it in the sentence, which is how people say it. Compare `"I didn't say he took it"` with
+  `"I didn't say *he* took it"` and `"I didn't say he *took* it"`.
+- **`[ ... ]`** passes phonemes and settings straight through. Use it for a word the rules get wrong
+  (`"Say [V OU T R AE1 K S] please"`), or to change the voice partway through
+  (`"Normal voice. [@pitch=70 @rate=8] Lower and slower."`). With intonation on, change pitch with `@pitch` here, not
+  `@semi`, because the next word sets its own `@semi`.
+
+```
+./sc02say "I didn't say *he* took it. [@pitch=70] But someone did."
+```
+
+In a shell, keep the text in quotes so `*` and `[` reach sc02say as they are.
+
 ## Sounding older
 
 The model is bright: it carries everything up to the top of the audio. The real chips were heard through simple output

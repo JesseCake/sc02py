@@ -7,7 +7,12 @@
 
    Output is the text sc02_seq_say() reads:  "HF EH1 L OU PA ...".  Feed it word by word (sc02_text_next) so it never needs
    more than a small buffer, or all at once (sc02_text_to_phonemes).  Digits are spoken as numbers (up to 999,999,999;
-   longer or zero-padded strings digit by digit, up to 12 decimals); & % @ + = are spoken; , ; : and . ! ? give pauses; anything else is skipped. */
+   longer or zero-padded strings digit by digit, up to 12 decimals); & % @ + = are spoken; , ; : and . ! ? give pauses; anything else is skipped.
+
+   Markup:  *word* (or *several words*) is emphasised: a bigger accent, its stressed vowel one step longer, and no accents
+   after it to the end of its sentence ("I didn't say *he* took it").  Needs a state for more than one word or the accent.
+   [ ... ] passes SC-02 phonemes and @settings straight through: "Say [V OU T R AE1 K S]", "[@pitch=80] lower now".
+   With intonation on, use @pitch there rather than @semi (the next word sets its own @semi).  Up to 400 characters. */
 #ifndef SC02_TEXT_H
 #define SC02_TEXT_H
 
@@ -45,6 +50,8 @@ typedef struct {
     unsigned char mid;       /* inside a sentence */
     unsigned char wh;        /* this sentence started with a question word (who, what, where...) */
     signed char semi;        /* the last @semi written */
+    unsigned char emph;      /* inside *emphasis* */
+    unsigned char post;      /* after emphasis, until the sentence ends */
 } sc02_text_state_t;
 
 /* Speak the next token (a word, a number or a pause) of *text and advance *text past it.

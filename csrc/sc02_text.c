@@ -7,6 +7,7 @@
 
 #define MAX_PH 64   /* phonemes kept per word */
 #define SC02_TEXT_MAX_DECIMALS 12   /* decimal digits spoken after "point" */
+#define SC02_TEXT_MAX_RAW 400       /* characters inside [ ] passed through; a longer block is skipped */
 
 /* ---- output buffer ----------------------------------------------------------------------------------------------- */
 /* the pitch plan for the word being spoken (semitones from the base pitch): see the intonation notes in sc02_map.py */
@@ -17,6 +18,7 @@ typedef struct {
     char *p; size_t cap, len; int bad;
     sc02_text_state_t *st;   /* NULL: no intonation */
     plan_t pl;
+    int emph, post;          /* this word is *emphasised*; it comes after an emphasised word in its sentence */
 } ob_t;
 
 static void ob_addn(ob_t *o, const char *s, size_t n)
@@ -249,21 +251,32 @@ static void say_split(ob_t *o, const char *s, int target)
 }
 
 /* flat: no accent (a function word, or a word inside a number) */
+/* a map string with every duration one step longer (EH.2 -> EH.1, X.0 stays): for an emphasised word's stressed vowel */
+static const char *lengthen(const char *s, char *buf, size_t cap)
+{
+    size_t i, n = strlen(s);
+    if (n >= cap) return s;
+    memcpy(buf, s, n + 1);
+    for (i = 1; i + 1 <= n; i++)
+        if (buf[i - 1] == '.' && buf[i] >= '1' && buf[i] <= '3' && (i + 1 == n || buf[i + 1] == ' ')) buf[i]--;
+    return buf;
+}
+
 static void say_phones(ob_t *o, const uint8_t *ph, int n, int flat, const sc02_text_cfg_t *cfg)
 {
     signed char at[MAX_PH];
     int i, sv = -1, sv2 = -1, fv = -1, split = -1, split_to = 0;
+    for (i = 0; i < n; i++) {
+        at[i] = NO_SEMI;
+        if (!sc02_arpa_vowel[ph[i] & 0x3F]) continue;
+        if (fv < 0) fv = i;
+        if ((ph[i] & 0xC0) == 0x40 && sv < 0) sv = i;                /* primary stress */
+        if ((ph[i] & 0xC0) == 0xC0 && sv2 < 0) sv2 = i;              /* secondary */
+    }
+    if (sv < 0) sv = sv2 >= 0 ? sv2 : fv;
     if (o->st && n > 0) {
         const plan_t *p = &o->pl;
         int on, nv = -1;
-        for (i = 0; i < n; i++) {
-            at[i] = NO_SEMI;
-            if (!sc02_arpa_vowel[ph[i] & 0x3F]) continue;
-            if (fv < 0) fv = i;
-            if ((ph[i] & 0xC0) == 0x40 && sv < 0) sv = i;            /* primary stress */
-            if ((ph[i] & 0xC0) == 0xC0 && sv2 < 0) sv2 = i;          /* secondary */
-        }
-        if (sv < 0) sv = sv2 >= 0 ? sv2 : fv;
         at[0] = (signed char)p->B;
         if (sv >= 0) {
             on = sv > 0 && !sc02_arpa_vowel[ph[sv - 1] & 0x3F] ? sv - 1 : sv;   /* the move starts on the consonant before */
@@ -283,6 +296,8 @@ static void say_phones(ob_t *o, const uint8_t *ph, int n, int flat, const sc02_t
         for (e = sc02_map_start[idx]; e < sc02_map_start[idx + 1]; e++)
             if ((have & sc02_map_entries[e].mask) == sc02_map_entries[e].mask) {
                 const char *s = (st || !sc02_arpa_vowel[idx]) ? sc02_map_entries[e].s : sc02_map_entries[e].u;   /* consonants: always s */
+                char lb[48];
+                if (i == sv && o->emph) s = lengthen(s, lb, sizeof lb);
                 if (i == split) say_split(o, s, split_to);
                 else ob_add(o, s);
                 break;
@@ -383,6 +398,7 @@ static int look_ahead(const char *p, char *imm, char *endc)
         if (is_letter(c)) { while (is_letter(*p) || (*p == '\'' && is_letter(p[1]))) p++; }
         else if (is_digit(c)) { while (is_digit(*p) || (*p == '.' && is_digit(p[1]))) p++; }
         else if (c == '&' || c == '%' || c == '@' || c == '+' || c == '=') p++;
+        else if (c == '[' && strchr(p, ']')) p = strchr(p, ']') + 1;
         else { p++; continue; }
         first = 0;
         if (++k >= 6) return k;
@@ -398,14 +414,15 @@ static void make_plan(ob_t *o, const char *after, const sc02_text_cfg_t *cfg)
     k = look_ahead(after, &imm, &endc);
     T = (h * (k < 5 ? k : 5) + 2) / 5;                     /* the top line: falls through the last five words */
     p->B = T - q;
-    p->P = T + (endc == '!' ? R : h);
+    p->P = T + (endc == '!' || o->emph ? R : h);   /* "!" and *emphasis*: twice the accent */
+    if (o->post && !o->emph) p->P = p->B;          /* after an emphasised word: no accents to the sentence's end */
+    if (o->emph && p->fin == FIN_RISE && p->target < p->P) p->target = p->P;   /* an emphasised rise goes as high */
     if (!imm)             { p->fin = FIN_NONE; p->target = 0; }
     else if (imm == ',')  { p->fin = FIN_RISE; p->target = T + h; }
     else if (imm == '?' && !o->st->wh) { p->fin = FIN_RISE; p->target = R; }
     else                  { p->fin = FIN_FALL; p->target = -h; }
 }
 
-/* ---- public ------------------------------------------------------------------------------------------------------ */
 /* ---- public ------------------------------------------------------------------------------------------------------ */
 void sc02_text_cfg_init(sc02_text_cfg_t *cfg)
 {
@@ -427,12 +444,13 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
     const char *s = *text;
     ob_t o;
     sc02_text_state_t keep;
+    int emph_here = 0;                                         /* a '*' opened in this call (when there is no state) */
     if (!cfg) { sc02_text_cfg_init(&def); cfg = &def; }
     if (cap) out[0] = 0;
     memset(&o, 0, sizeof o);
     o.p = out; o.cap = cap;
+    if (st) keep = *st;                                        /* restored if the token does not fit */
     if (st && cfg->intonation > 0) {
-        keep = *st;                                            /* restored if the token does not fit */
         o.st = st;
         if (!st->started) { st->semi = NO_SEMI; st->started = 1; }
     }
@@ -440,6 +458,38 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
         char c = *s;
         if (o.bad) break;
         if (!c) { *text = s; return 0; }
+        if (is_letter(c) || is_digit(c) || c == '&' || c == '%' || c == '@' || c == '+' || c == '=') {
+            o.emph = st ? st->emph : emph_here;
+            o.post = st && st->post && !o.emph;
+        }
+        if (c == '*') {                                        /* *emphasis*: a '*' before a word opens, after one closes */
+            int opens = is_letter(s[1]) || is_digit(s[1]);
+            if (st) {
+                if (opens) st->emph = 1;
+                else if (st->emph) { st->emph = 0; st->post = 1; }
+            } else if (opens) emph_here = 1;
+            s++;
+            continue;
+        }
+        if (c == '[') {                                        /* [phonemes and @settings]: passed straight through */
+            const char *e = strchr(s + 1, ']'), *q = s + 1;
+            int phon = 0;
+            if (!e) { s++; continue; }
+            if ((size_t)(e - q) <= SC02_TEXT_MAX_RAW) {
+                while (q < e) {
+                    const char *t;
+                    while (q < e && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r' || *q == ',')) q++;
+                    t = q;
+                    while (q < e && !(*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r' || *q == ',')) q++;
+                    if (q > t) { ob_addn(&o, t, (size_t)(q - t)); if (*t != '@') phon = 1; }
+                }
+                if (phon) ob_gap(&o, cfg->word_gap);
+                if (o.st) { o.st->semi = NO_SEMI; if (phon) o.st->mid = 1; }   /* it may have moved the pitch */
+            }
+            s = e + 1;
+            if (o.len) break;
+            continue;
+        }
         if (is_letter(c)) {
             char w[32]; size_t n = 0;
             while (is_letter(*s) || (*s == '\'' && n && is_letter(s[1]))) {
@@ -449,7 +499,7 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
             w[n] = 0;
             if (o.st && !o.st->mid) { o.st->mid = 1; o.st->wh = (unsigned char)in_list(w, sc02_wh_words, SC02_N_WH_WORDS); }
             make_plan(&o, s, cfg);
-            say_word(&o, w, n, in_list(w, sc02_function_words, SC02_N_FUNCTION_WORDS), cfg);
+            say_word(&o, w, n, !o.emph && in_list(w, sc02_function_words, SC02_N_FUNCTION_WORDS), cfg);
             break;
         }
         if (is_digit(c)) {
@@ -461,7 +511,7 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
             for (i = 0; i < ws.n; i++) {
                 plan_t keep_pl = o.pl;
                 if (i < ws.n - 1) o.pl.fin = FIN_NONE;         /* only the last word takes the token's ending */
-                say_word(&o, ws.w[i], strlen(ws.w[i]), i < ws.n - 1 || o.pl.fin == FIN_NONE, cfg);
+                say_word(&o, ws.w[i], strlen(ws.w[i]), !o.emph && (i < ws.n - 1 || o.pl.fin == FIN_NONE), cfg);
                 o.pl = keep_pl;
             }
             break;
@@ -469,6 +519,7 @@ int sc02_text_next_ex(const char **text, char *out, size_t cap, const sc02_text_
         if (c == ',' || c == ';' || c == ':') { ob_gap(&o, cfg->comma_gap); s++; if (o.len) break; continue; }
         if (c == '.' || c == '!' || c == '?') {
             if (o.st) o.st->mid = 0;
+            if (st) { st->emph = 0; st->post = 0; }
             ob_gap(&o, cfg->sentence_gap); s++; if (o.len) break; continue;
         }
         if (c == '&') { say_symbol(&o, &s, "and", cfg); break; }

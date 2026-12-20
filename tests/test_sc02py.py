@@ -28,6 +28,11 @@ class TestSc02py(unittest.TestCase):
         self.assertNotEqual(list(plain), list(full))
         self.assertEqual(sc02py.Voice(bass=0).say("Hi"), sc02py.Voice().say("Hi"))
 
+    def test_markup(self):
+        self.assertIn("R.2 I.0", sc02py.text_to_phonemes("It is *really* good."))        # emphasis: longer
+        self.assertIn(" V OU T R AE1 K S PA", sc02py.text_to_phonemes("Say [V OU T R AE1 K S] please."))
+        sc02py.Voice().say("[@pitch=80] Lower. *Really* lower.")                          # the sequencer takes it all
+
     def test_intonation(self):
         q = sc02py.text_to_phonemes("Are you going home?")
         self.assertEqual(q.rsplit("@semi=", 1)[1].split()[0], "+4")          # a yes/no question ends high
