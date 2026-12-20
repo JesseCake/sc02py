@@ -1,0 +1,75 @@
+/* sc02_seq -- a queue in front of the chip, so you can hand it phonemes instead of answering A/R yourself.
+
+   The chip speaks one phoneme at a time and raises A/R when it wants the next.  The sequencer holds a small queue of
+   register rows, writes the next row each time A/R rises, and renders the audio in between.  Push from wherever your
+   input arrives (a UART handler, USB, a second core, plain code); call sc02_seq_render_* from your audio-fill loop.
+   One producer and one consumer is safe without a lock; two of either is not.
+
+   Input can be rows (full control) or text -- sc02_seq_say("@pitch=110 HF EH1 L OU") -- which is also the format to
+   pipe over a serial link from another computer or microcontroller. */
+#ifndef SC02_SEQ_H
+#define SC02_SEQ_H
+
+#include "sc02.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef SC02_SEQ_DEPTH
+#define SC02_SEQ_DEPTH 64 /* rows queued; a power of two, at most 128 */
+#endif
+
+typedef struct {
+    uint8_t r[5]; /* values for R0..R4.  Written R1, R2, R3, R4, then R0 (the phoneme load) last. */
+} sc02_row_t;
+
+typedef struct {
+    sc02_t *chip;
+    sc02_attrs_t attrs;  /* the settings rows are built from; change them between sc02_seq_push calls */
+    uint8_t dur;         /* DR1 DR0 for pushed phonemes: 0 longest (4 frames) .. 3 shortest (1 frame); default 2 */
+    uint8_t mode;        /* 1..3 */
+    bool powered;
+    bool silenced;       /* a PA has been written to end the utterance (render side only) */
+    volatile uint8_t head, tail;
+    sc02_row_t q[SC02_SEQ_DEPTH];
+} sc02_seq_t;
+
+/* attrs may be NULL for: rate 9, articulation 5, full amplitude, tone 0xE4, pitch about 100 Hz.  mode 0 means 3. */
+void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_t *attrs);
+
+/* Queue one row / one phoneme (built from attrs and dur).  false if the queue is full: render, then retry. */
+bool sc02_seq_push_row(sc02_seq_t *s, const sc02_row_t *row);
+bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme);
+
+/* Text: whitespace-separated tokens, each a phoneme name ("HF", "EH1", ":A", case-insensitive) or a setting
+     @rate=0..15   @artic=0..7   @amp=0..15   @tone=0..255   @dur=0..3   @pitch=<Hz>   @r1=<byte>  @r2=<0..15>
+   Settings apply to the phonemes after them.  Commas count as spaces. */
+typedef enum {
+    SC02_SAY_OK = 0,
+    SC02_SAY_BAD_TOKEN = 1,   /* an unknown phoneme or a malformed / out-of-range setting */
+    SC02_SAY_QUEUE_FULL = 2   /* the queue filled: render some audio, then call again with *rest */
+} sc02_say_result_t;
+
+/* Takes as much of text as it can.  *rest (may be NULL) is set to the first token not taken (the end of text when all
+   was taken); *pushed (may be NULL) gets the number of phonemes queued by this call.  Settings before a failing
+   token have already taken effect; a failing token has not. */
+sc02_say_result_t sc02_seq_say_ex(sc02_seq_t *s, const char *text, const char **rest, int *pushed);
+/* The simple form: returns the number of phonemes queued if all of text was taken, else -(index of the first token
+   not taken + 1). */
+int sc02_seq_say(sc02_seq_t *s, const char *text);
+
+size_t sc02_seq_pending(const sc02_seq_t *s);   /* rows queued, not yet written to the chip */
+size_t sc02_seq_space(const sc02_seq_t *s);
+/* The queue is empty and the last phoneme has finished: the utterance is over (the chip rests on PA). */
+bool sc02_seq_idle(const sc02_seq_t *s);
+
+/* Render exactly n samples.  Feeds the chip from the queue whenever A/R rises, rests on PA when the queue runs dry,
+   and returns silence until the first push. */
+size_t sc02_seq_render_f32(sc02_seq_t *s, float *out, size_t n);
+size_t sc02_seq_render_i16(sc02_seq_t *s, int16_t *out, size_t n);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

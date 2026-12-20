@@ -1,0 +1,255 @@
+/* sc02_seq.c -- see sc02_seq.h.  The host's side of the SSI-263 data book: write the next phoneme's registers when
+   A/R rises (the same loop ssi263/drivers.py's play_rows runs), here with a queue so the producer need not be
+   fast.  MIT. */
+#include "sc02_seq.h"
+
+#include <string.h>
+
+#define MASK (SC02_SEQ_DEPTH - 1)
+typedef char sc02_seq_depth_is_pow2[(SC02_SEQ_DEPTH & MASK) == 0 && SC02_SEQ_DEPTH <= 128 ? 1 : -1];
+
+#if defined(__GNUC__)
+#define LOAD_ACQ(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define STORE_REL(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#else
+#define LOAD_ACQ(p) (*(p))
+#define STORE_REL(p, v) (*(p) = (v))
+#endif
+
+void sc02_seq_init(sc02_seq_t *s, sc02_t *chip, unsigned mode, const sc02_attrs_t *attrs)
+{
+    memset(s, 0, sizeof *s);
+    s->chip = chip;
+    s->mode = (uint8_t)(mode ? (mode & 3) : 3);
+    s->dur = 2;
+    if (attrs) {
+        s->attrs = *attrs;
+    } else {
+        s->attrs.rate = 9;
+        s->attrs.artic = 5;
+        s->attrs.amp = 15;
+        s->attrs.tone = 0xE4;
+        sc02_pitch_regs(chip, 100.0f, &s->attrs.r1, &s->attrs.r2lo);
+    }
+}
+
+size_t sc02_seq_pending(const sc02_seq_t *s)
+{
+    return (size_t)((LOAD_ACQ(&s->tail) - LOAD_ACQ(&s->head)) & MASK);
+}
+size_t sc02_seq_space(const sc02_seq_t *s) { return SC02_SEQ_DEPTH - 1 - sc02_seq_pending(s); }
+
+bool sc02_seq_push_row(sc02_seq_t *s, const sc02_row_t *row)
+{
+    uint8_t t = s->tail;
+    if (sc02_seq_space(s) == 0)
+        return false;
+    s->q[t] = *row;
+    STORE_REL(&s->tail, (uint8_t)((t + 1) & MASK));
+    return true;
+}
+
+static sc02_row_t make_row(const sc02_seq_t *s, unsigned phoneme)
+{
+    sc02_row_t r;
+    r.r[0] = (uint8_t)(((s->dur & 3) << 6) | (phoneme & 0x3F));
+    r.r[1] = s->attrs.r1;
+    r.r[2] = (uint8_t)((s->attrs.rate << 4) | (s->attrs.r2lo & 0x0F));
+    r.r[3] = (uint8_t)(((s->attrs.artic & 7) << 4) | (s->attrs.amp & 15));
+    r.r[4] = s->attrs.tone;
+    return r;
+}
+
+bool sc02_seq_push(sc02_seq_t *s, unsigned phoneme)
+{
+    sc02_row_t r = make_row(s, phoneme);
+    return sc02_seq_push_row(s, &r);
+}
+
+/* ---- text ---------------------------------------------------------------------------------------------------- */
+static bool parse_uint(const char *p, unsigned *v)
+{
+    unsigned x = 0;
+    int digits = 0;
+    while (*p >= '0' && *p <= '9' && digits < 6) {
+        x = x * 10 + (unsigned)(*p++ - '0');
+        digits++;
+    }
+    if (!digits || (*p && *p != '.'))
+        return false;
+    *v = x;
+    return true;
+}
+
+static bool apply_setting(sc02_seq_t *s, const char *key, size_t klen, const char *val)
+{
+    unsigned v;
+    float hz = 0.0f;
+    if (!parse_uint(val, &v))
+        return false;
+    hz = (float)v;
+    if (klen == 4 && !memcmp(key, "rate", 4) && v <= 15) s->attrs.rate = (uint8_t)v;
+    else if (klen == 5 && !memcmp(key, "artic", 5) && v <= 7) s->attrs.artic = (uint8_t)v;
+    else if (klen == 3 && !memcmp(key, "amp", 3) && v <= 15) s->attrs.amp = (uint8_t)v;
+    else if (klen == 4 && !memcmp(key, "tone", 4) && v <= 255) s->attrs.tone = (uint8_t)v;
+    else if (klen == 3 && !memcmp(key, "dur", 3) && v <= 3) s->dur = (uint8_t)v;
+    else if (klen == 2 && !memcmp(key, "r1", 2) && v <= 255) s->attrs.r1 = (uint8_t)v;
+    else if (klen == 2 && !memcmp(key, "r2", 2) && v <= 15) s->attrs.r2lo = (uint8_t)v;
+    else if (klen == 5 && !memcmp(key, "pitch", 5) && v >= 30 && v <= 2000)
+        sc02_pitch_regs(s->chip, hz, &s->attrs.r1, &s->attrs.r2lo);
+    else return false;
+    return true;
+}
+
+sc02_say_result_t sc02_seq_say_ex(sc02_seq_t *s, const char *text, const char **rest, int *pushed)
+{
+    int npushed = 0;
+    const char *p = text;
+    sc02_say_result_t res = SC02_SAY_OK;
+    while (*p) {
+        char tok[16];
+        size_t len = 0;
+        const char *start;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',')
+            p++;
+        if (!*p)
+            break;
+        start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && *p != ',') {
+            if (len < sizeof tok - 1)
+                tok[len] = *p;
+            len++;
+            p++;
+        }
+        if (len >= sizeof tok) {
+            res = SC02_SAY_BAD_TOKEN;
+            p = start;
+            break;
+        }
+        tok[len] = 0;
+        if (tok[0] == '@') {
+            char *eq = tok + 1;
+            while (*eq && *eq != '=')
+                eq++;
+            if (*eq != '=' || !apply_setting(s, tok + 1, (size_t)(eq - tok - 1), eq + 1)) {
+                res = SC02_SAY_BAD_TOKEN;
+                p = start;
+                break;
+            }
+        } else {
+            int code = sc02_phoneme_code(tok);
+            if (code < 0) {
+                res = SC02_SAY_BAD_TOKEN;
+                p = start;
+                break;
+            }
+            if (!sc02_seq_push(s, (unsigned)code)) {
+                res = SC02_SAY_QUEUE_FULL;
+                p = start;
+                break;
+            }
+            npushed++;
+        }
+    }
+    if (rest) *rest = p;
+    if (pushed) *pushed = npushed;
+    return res;
+}
+
+int sc02_seq_say(sc02_seq_t *s, const char *text)
+{
+    const char *rest;
+    int pushed, idx = 0;
+    const char *q;
+    if (sc02_seq_say_ex(s, text, &rest, &pushed) == SC02_SAY_OK)
+        return pushed;
+    /* the index of the first token not taken: count the tokens before `rest` */
+    for (q = text; q < rest; ) {
+        while (q < rest && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n' || *q == ',')) q++;
+        if (q >= rest) break;
+        while (q < rest && !(*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n' || *q == ',')) q++;
+        idx++;
+    }
+    return -(idx + 1);
+}
+
+/* ---- rendering ----------------------------------------------------------------------------------------------- */
+static bool pop_row(sc02_seq_t *s, sc02_row_t *r)
+{
+    uint8_t h = s->head;
+    if (h == LOAD_ACQ(&s->tail))
+        return false;
+    *r = s->q[h];
+    STORE_REL(&s->head, (uint8_t)((h + 1) & MASK));
+    s->silenced = false;                                 /* only the consumer touches `silenced` */
+    return true;
+}
+
+/* As the data book's examples power the chip: attributes with CTL set, the mode in R0, then CTL clear. */
+static void power_up(sc02_seq_t *s, const sc02_row_t *first)
+{
+    sc02_t *c = s->chip;
+    sc02_write(c, 4, first->r[4]);
+    sc02_write(c, 2, first->r[2]);
+    sc02_write(c, 1, first->r[1]);
+    sc02_write(c, 3, 0x80u | first->r[3]);
+    sc02_write(c, 0, (unsigned)s->mode << 6);
+    sc02_write(c, 3, first->r[3]);
+    s->powered = true;
+}
+
+static void write_row(sc02_t *c, const sc02_row_t *r)
+{
+    sc02_write(c, 1, r->r[1]);
+    sc02_write(c, 2, r->r[2]);
+    sc02_write(c, 3, r->r[3]);
+    sc02_write(c, 4, r->r[4]);
+    sc02_write(c, 0, r->r[0]);                           /* the phoneme loads last */
+}
+
+size_t sc02_seq_render_f32(sc02_seq_t *s, float *out, size_t n)
+{
+    size_t done = 0;
+    while (done < n) {
+        sc02_row_t row;
+        if (!s->powered) {
+            if (sc02_seq_pending(s) == 0) {              /* nothing to say yet: silence */
+                memset(out + done, 0, (n - done) * sizeof(float));
+                return n;
+            }
+            row = s->q[s->head];                         /* attributes from the first row; it is written below */
+            power_up(s, &row);
+        }
+        done += sc02_render_until_request_f32(s->chip, out + done, n - done);
+        if (done >= n)
+            break;
+        /* A/R: the chip wants the next phoneme */
+        if (pop_row(s, &row)) {
+            write_row(s->chip, &row);
+        } else if (!s->silenced) {
+            sc02_write(s->chip, 0, (3u << 6));           /* PA, to end the utterance cleanly */
+            s->silenced = true;
+        } else {
+            done += sc02_render_f32(s->chip, out + done, n - done);   /* resting: A/R stays up, just run */
+        }
+    }
+    return n;
+}
+
+size_t sc02_seq_render_i16(sc02_seq_t *s, int16_t *out, size_t n)
+{
+    float tmp[64];
+    size_t done = 0;
+    while (done < n) {
+        size_t k = n - done < 64 ? n - done : 64;
+        sc02_seq_render_f32(s, tmp, k);
+        sc02_f32_to_i16(s->chip, tmp, out + done, k);
+        done += k;
+    }
+    return n;
+}
+
+bool sc02_seq_idle(const sc02_seq_t *s)
+{
+    return s->powered && s->silenced && sc02_seq_pending(s) == 0 && sc02_request(s->chip);
+}

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sc02py"
+version = "0.1.0"
+description = "Votrax SC-02 / SSI-263 speech synthesis on a PC: English text or phonemes to audio, through the sc02 C library."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "csrc/LICENSE", "csrc/NOTICE", "csrc/CMUDICT_LICENSE", "csrc/MAME_LICENSE"]
+keywords = ["speech", "tts", "votrax", "sc-02", "ssi-263", "retro"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = []
+
+[project.optional-dependencies]
+play = ["sounddevice", "numpy"]
+
+[project.urls]
+Homepage = "https://github.com/JesseCake/sc02py"
+"C library" = "https://github.com/JesseCake/sc02lib"
+
+[project.scripts]
+sc02py = "sc02py:_main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["sc02py"]
