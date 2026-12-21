@@ -352,6 +352,25 @@ play as B0) up to C#3, every note is within a third of a semitone. Above that, s
 comes out nearer B3), and above C5 they can be nearly three out. Play low: B0 to C#3 is in tune, and that range suits a
 robot voice anyway.
 
+### To investigate next: words of several syllables
+
+`--hold` stretches only a word's last vowel, so "silver" is always a quick "sil" and a long "verrr", however slow the song.
+None of these ideas is built yet. All of them first need words split into syllables, which the phonemes mostly show.
+
+- **Syllables by overlapping notes.** A second note played while the first is still down moves to the word's next syllable,
+  at the new pitch, instead of to the next word. The player sets the timing exactly, and a word can carry a tune. Notes
+  overlapped by accident would change the syllable, so it needs to be an option. Probably the best for playing by hand.
+- **Syllables by tempo.** Each syllable before the last gets a share of a beat, and the last holds until the key is let go.
+  The tempo could come from:
+  - MIDI clock (24 ticks a beat), from a DAW, drum machine or sequencer. It follows tempo changes, but many keyboards don't
+    send it.
+  - the MIDI file, with `--midi-file`. The file also gives each note's length, so syllables could be fitted exactly.
+  - a typed `--bpm`, or a tapped key.
+
+  Open questions: what to do when the key is let go before the last syllable, and what share each syllable gets ("machine"
+  wants a short first one, "silver" a longer one; the rules' own vowel lengths may help).
+- **A pedal or spare key for "back a word"**, to do what the space bar does without leaving the MIDI keyboard.
+
 ## Sounding older
 
 The model is bright: it carries everything up to the top of the audio. The real chips were heard through simple output
