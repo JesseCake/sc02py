@@ -88,8 +88,13 @@ has built it.
 
 ### Sound playback: what `[play]` is for
 
-`[play]` also installs `sounddevice` and `numpy`, which play the audio on any system. Without them, sc02py falls back to
-`aplay`, `pw-play` or `paplay` (Linux), `afplay` (macOS) or `ffplay`, whichever is on your PATH. On Windows, playback needs
+On Linux, sc02py talks straight to the desktop's sound server (PulseAudio, or PipeWire through its PulseAudio interface). It
+uses the speakers and microphone chosen in your sound settings, and appears there and in `pavucontrol` as "sc02py", so you
+can move it to another device while it runs. This needs nothing extra beyond `libpulse`, which desktop Linux already has.
+
+`[play]` also installs `sounddevice` and `numpy`. sounddevice plays the audio where there is no sound server, and on macOS and
+Windows. Without either, sc02py falls back to `paplay`, `pw-play` or `aplay` (Linux), `afplay` (macOS) or `ffplay`, whichever
+is on your PATH. On Windows, playback needs
 `[play]` or ffplay. Writing WAV files (`-o file.wav`) never needs anything extra. To install without `[play]`, use
 `pip install git+https://github.com/JesseCake/sc02py.git`.
 
@@ -188,7 +193,7 @@ everything after them: `@rate=0..15 @artic=0..7 @amp=0..15 @tone=0..255 @dur=0..
 | `sc02py: command not found` | Activate the virtual environment (`source ~/sc02-env/bin/activate`). With pipx, run `pipx ensurepath` and open a new terminal. |
 | `no way to play audio` | Install with `[play]`, or install `aplay`/`pw-play`/`paplay`/`ffplay`, or write a WAV with `-o`. |
 | `the compiled part of sc02py is missing` | You are running it from the source folder. Install it with pip first (see above). |
-| No sound with `[play]` on Linux | sounddevice needs the PortAudio library (`sudo apt install libportaudio2`); without it sc02py falls back to a player program. |
+| No sound with `[play]` on Linux | Check the output chosen in your sound settings: sc02py uses that one. With no sound server (PulseAudio or PipeWire), sounddevice needs the PortAudio library (`sudo apt install libportaudio2`); without it sc02py falls back to a player program. |
 
 ## Updating and removing
 
@@ -286,7 +291,8 @@ The phoneme string from `--show` can be edited and spoken with `--phonemes`, or 
 ./sc02say --mask take.wav -o masked.wav   # the same thing on a recording
 ```
 
-Use headphones, or the microphone will hear the chip and feed back. `--device N` picks a sound device (list them with
+Use headphones, or the microphone will hear the chip and feed back. It uses the microphone and speakers chosen in your
+system's sound settings; `--device N` goes round those to a PortAudio device instead (list them with
 `.venv/bin/python -m sounddevice`). Your loudness carries over too, so speaking quietly makes it quieter.
 
 **Pitch.** By default only your pitch *movement* is copied. Your normal pitch (from calibration) becomes `--pitch`, and
@@ -330,13 +336,16 @@ tune. Phonemes give you exact control and suit words that aren't English.
 |---|---|
 | note on | the next word, at the note's pitch (A = 440 Hz), as loud as the velocity |
 | a new note while a word plays | cuts it off and starts the next word at once |
-| note off | nothing: the word finishes. With `--gate`, letting go of the key cuts the word off |
+| note off | nothing: the word finishes. With `--gate`, letting go of the key cuts the word off. With `--hold`, the word stays on its last vowel while the key is down, and finishes when you let go |
+| space bar (on the computer) | back a word: the next note says the last one again. Press again to go back further |
 | mod wheel (CC 1) | speaking rate, live, even mid-word: `--mod-range 4,14` by default (0–15 possible) |
 | pitch bend | ±2 semitones by default (`--bend-range`) |
 
 `--rate` sets the speed before the mod wheel moves, and `--tone`, `--bass` and `--lowpass` work as usual. MIDI support
 needs `mido` and `python-rtmidi`; `./setup.sh` installs them, or use `pip install ".[midi]"`. On Linux, building
 `python-rtmidi` may need `libasound2-dev` first. A note reaches the sound in about 10 ms, plus your sound card's own delay.
+
+While you play, one line on the screen shows the word being said and the one the next note will say.
 
 **Tuning.** The chip sets pitch in steps, and they get coarse higher up. From B0 (31 Hz, the lowest it can go; lower notes
 play as B0) up to C#3, every note is within a third of a semitone. Above that, some notes are up to a semitone off (C4

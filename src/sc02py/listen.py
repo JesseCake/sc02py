@@ -8,7 +8,7 @@ How it works, 100 times a second on a 25 ms slice of 16 kHz audio:
   - stops (p t k b d g) from their pattern: a short silence, then a burst, then a vowel; which one from the burst's spectrum.
 Then each sound becomes an SC-02 phoneme with its length, and your pitch, relative to your own normal pitch, becomes @semi.
 
-Needs numpy (and sounddevice to record).  Command line: sc02py --calibrate, --mimic (see the README).
+Needs numpy (and, to record, PulseAudio or PipeWire, or else sounddevice).  Command line: sc02py --calibrate, --mimic (see the README).
 """
 import json
 import os
@@ -16,6 +16,8 @@ import sys
 import wave
 
 import numpy as np
+
+from . import pulse
 
 SR = 16000          # analysis rate
 HOP = 160           # 10 ms
@@ -85,13 +87,18 @@ def resample(x, rate, to=SR):
 
 
 def record(seconds, prompt=None):
-    """Record from the default microphone at 16 kHz."""
+    """Record at 16 kHz from the microphone chosen in the system's sound settings (without a sound server: PortAudio's
+    default one)."""
+    if prompt:
+        print(prompt, flush=True)
+    try:
+        return np.frombuffer(pulse.record(seconds, SR), np.float32)
+    except pulse.Unavailable:
+        pass
     try:
         import sounddevice as sd
     except (ImportError, OSError) as e:
-        raise ListenError("recording needs sounddevice (./setup.sh installs it): %s" % e)
-    if prompt:
-        print(prompt, flush=True)
+        raise ListenError("recording needs PulseAudio or PipeWire, or sounddevice (./setup.sh installs it): %s" % e)
     try:
         x = sd.rec(int(seconds * SR), samplerate=SR, channels=1, dtype="float32")
         sd.wait()
@@ -609,13 +616,32 @@ def mask_wav(path, profile, out_rate=48000, **kw):
     return np.concatenate([m.feed(x[i:i + blk]) for i in range(0, len(x) - blk + 1, blk)])
 
 
+def _mask_pulse(m, rate, hello):
+    blk = rate // 100
+    with pulse.open_stream(rate, latency=0.04) as out, \
+            pulse.open_stream(rate, record=True, latency=0.01, name="microphone") as mic:
+        print(hello, flush=True)
+        try:
+            while True:
+                out.write(m.feed(np.frombuffer(mic.read(blk * 4), np.float32)).tobytes())
+        except KeyboardInterrupt:
+            pass
+
+
 def mask_live(profile, rate=48000, device=None, **kw):
-    """run the mask on the microphone until Ctrl-C"""
+    """run the mask until Ctrl-C, on the microphone and speakers chosen in the system's sound settings; with device=, or
+    without a sound server, on PortAudio's"""
+    m = Mask(profile, rate=rate, **kw)
+    hello = "Speak: the chip says it back.  Use headphones, or it will hear itself.  Ctrl-C stops."
+    if device is None:
+        try:
+            return _mask_pulse(m, rate, hello)
+        except pulse.Unavailable:
+            pass
     try:
         import sounddevice as sd
     except (ImportError, OSError) as e:
-        raise ListenError("the mask needs sounddevice (./setup.sh installs it): %s" % e)
-    m = Mask(profile, rate=rate, **kw)
+        raise ListenError("the mask needs PulseAudio or PipeWire, or sounddevice (./setup.sh installs it): %s" % e)
     errors = []
 
     def cb(indata, outdata, frames, t, status):
@@ -626,7 +652,7 @@ def mask_live(profile, rate=48000, device=None, **kw):
             outdata[:] = 0
             raise sd.CallbackAbort
 
-    print("Speak: the chip says it back.  Use headphones, or it will hear itself.  Ctrl-C stops.", flush=True)
+    print(hello, flush=True)
     try:
         stream = sd.Stream(samplerate=rate, blocksize=rate // 100, channels=1, dtype="float32", latency="low",
                            device=device, callback=cb)

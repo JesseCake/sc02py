@@ -5,7 +5,7 @@ microcontroller, so it sounds identical and runs ~200x faster than real time.  p
 
     import sc02py
     v = sc02py.Voice(pitch=100, rate=10)
-    v.play("Hello, this is a cloned Votrax.")          # sounddevice if installed, else aplay / pw-play / paplay / afplay
+    v.play("Hello, this is a cloned Votrax.")          # PulseAudio / PipeWire, else sounddevice, else a player program
     v.save_wav("hello.wav", "Hello, this is a cloned Votrax.")
     pcm = v.say("Hello")                               # array('h') of 16-bit samples at v.out_rate
     pcm = v.say_phonemes("@pitch=110 HF EH1 L OU PA")  # the sequencer's own phoneme format
@@ -381,7 +381,13 @@ def write_wav(path, pcm, rate):
 
 
 def play(pcm, rate):
-    """Play 16-bit mono samples and wait until done: sounddevice if installed, else an audio player on PATH."""
+    """Play 16-bit mono samples and wait until done: on the speakers chosen in the system's sound settings (PulseAudio or
+    PipeWire); without a sound server, sounddevice if installed, else an audio player on PATH."""
+    from . import pulse
+    try:
+        return pulse.play(pcm, rate)
+    except pulse.Unavailable:
+        pass
     try:
         import sounddevice as sd
         import numpy as np
@@ -391,13 +397,12 @@ def play(pcm, rate):
         pass
     raw = bytes(pcm)
     players = [
-        ("aplay", ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", str(rate), "-"]),
-        ("pw-play", ["pw-play", "--format", "s16", "--channels", "1", "--rate", str(rate), "-"]),
         ("paplay", ["paplay", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % rate]),
+        ("pw-play", ["pw-play", "--format", "s16", "--channels", "1", "--rate", str(rate), "-"]),
+        ("aplay", ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", str(rate), "-"]),
     ]
-    for exe, cmd in players:
-        if shutil.which(exe):
-            subprocess.run(cmd, input=raw, check=True)
+    for exe, cmd in players:                               # one that fails (no sound server, say) passes to the next
+        if shutil.which(exe) and subprocess.run(cmd, input=raw).returncode == 0:
             return
     for exe in ("afplay", "ffplay"):                       # these want a file
         if shutil.which(exe):
@@ -445,7 +450,8 @@ def _main(argv=None):
     g.add_argument("--mask", nargs="?", const=True, metavar="WAV",
                    help="live: speak into the microphone and the chip says it back (use headphones).  With a WAV file, "
                         "run the mask on that instead (with -o to keep the result)")
-    g.add_argument("--device", help="with --mask: the sound device (a number or part of a name; see python -m sounddevice)")
+    g.add_argument("--device", help="with --mask: use this PortAudio device (a number or part of a name; see python -m sounddevice) "
+                   "instead of the microphone and speakers chosen in the system's sound settings")
     g.add_argument("--profile", metavar="FILE", help="where your voice profile is kept (default %s)" % _profile_hint())
     g.add_argument("--follow", choices=("relative", "off"), default="relative",
                    help="relative (default): the chip's pitch moves as yours does, around --pitch; off: one pitch")
@@ -458,6 +464,7 @@ def _main(argv=None):
     m.add_argument("--midi-ports", action="store_true", help="list the MIDI inputs and stop")
     m.add_argument("--midi-file", metavar="MID", help="play this MIDI file instead of a keyboard (with -o to keep it)")
     m.add_argument("--gate", action="store_true", help="releasing the key cuts the word off (default: it finishes)")
+    m.add_argument("--hold", action="store_true", help="stay on the word's last vowel until the key is let go, then finish it")
     m.add_argument("--mod-range", default="4,14", metavar="LO,HI", help="the rate the mod wheel spans (default 4,14)")
     m.add_argument("--bend-range", type=float, default=2.0, metavar="SEMITONES", help="pitch bend's reach (default 2)")
     a = ap.parse_args(argv)
@@ -497,6 +504,8 @@ def _midi_main(a, ap):
         if a.midi_ports:
             print("\n".join(midi.list_ports()) or "(no MIDI inputs)")
             return 0
+        if a.hold and a.gate:
+            ap.error("--hold and --gate both say what letting go of a key does: choose one")
         try:
             lo, hi = (int(x) for x in a.mod_range.split(","))
         except ValueError:
@@ -504,7 +513,7 @@ def _midi_main(a, ap):
         if not (0 <= lo <= 15 and 0 <= hi <= 15):
             ap.error("--mod-range values must be 0..15")
         p = midi.WordPlayer(midi.load_words(a.midi), out_rate=48000, rate_range=(lo, hi), gate=a.gate,
-                            bend_range=a.bend_range, tone=a.tone, bass=a.bass, lowpass=a.lowpass, start_rate=a.rate)
+                            bend_range=a.bend_range, tone=a.tone, bass=a.bass, lowpass=a.lowpass, start_rate=a.rate, hold=a.hold)
         if a.midi_file:
             out = midi.render_midi_file(p, a.midi_file)
         else:

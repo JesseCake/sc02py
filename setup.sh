@@ -1,8 +1,8 @@
 #!/bin/sh
 # One-time setup for running sc02py straight from this folder, without installing it anywhere else.
 #
-#   ./setup.sh             build it, with playback through sounddevice (falls back to aplay etc. if that can't load)
-#   ./setup.sh --no-play   build it without sounddevice/numpy (playback then uses aplay, pw-play, paplay, afplay or ffplay)
+#   ./setup.sh             build it (sound goes through PulseAudio/PipeWire, or sounddevice where there is neither)
+#   ./setup.sh --no-play   build it without sounddevice/numpy (without PulseAudio/PipeWire, playback then uses a player program)
 #
 # Everything goes into .venv/ inside this folder; delete that folder to undo.  Then:  ./sc02say "Hello there."
 set -e
@@ -58,7 +58,7 @@ say "Installing (this compiles the C speech engine; it takes a few seconds) ..."
 .venv/bin/python -m pip install --quiet --upgrade pip
 if ! .venv/bin/python -m pip install --quiet ".$EXTRA"; then
     if [ -n "$EXTRA" ]; then
-        say "Installing with playback support failed; trying without it (playback will use aplay and the like) ..."
+        say "Installing with playback support failed; trying without it (playback will use PulseAudio/PipeWire, or aplay and the like) ..."
         .venv/bin/python -m pip install --quiet . || fail "the install failed: see the messages above"
     else
         fail "the install failed: see the messages above"
