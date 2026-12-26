@@ -92,6 +92,7 @@ _read_reg = _sig("sc02_read_reg", C.c_uint, _P, C.c_uint)
 _request = _sig("sc02_request", C.c_bool, _P)
 _set_xck = _sig("sc02_set_xck", None, _P, C.c_uint32)
 _set_snap = _sig("sc02_set_snap_pitch", None, _P, C.c_bool)
+_set_tract = _sig("sc02_set_tract", None, _P, C.c_uint)
 _set_lowpass = _sig("sc02_set_lowpass", None, _P, C.c_float)
 _set_bass = _sig("sc02_set_bass", None, _P, C.c_float)
 _ticks = _sig("sc02_ticks", C.c_uint32, _P)
@@ -169,6 +170,15 @@ class Chip:
 
     def set_snap_pitch(self, on):
         _set_snap(self._h, on)
+
+    def set_tract(self, phoneme):
+        """Put the vocal tract straight into a phoneme's shape (a code or a name), as if it had been sounding.  The model
+        powers up with every formant at 0, and a first vowel glides up from there through R's colouring; the Sequencer
+        does this itself, so call it only when driving the chip directly."""
+        code = phoneme if isinstance(phoneme, int) else phoneme_code(phoneme)
+        if not 0 <= code <= 63:
+            raise ValueError("unknown phoneme %r" % (phoneme,))
+        _set_tract(self._h, code)
 
     def set_lowpass(self, hz):
         """Dull the output like an old board and speaker: cutoff in Hz (2500-4000 sounds period), 0 or None for off."""
@@ -430,6 +440,8 @@ def _main(argv=None):
     ap.add_argument("--pitch", type=float, default=100, help="Hz (default 100)")
     ap.add_argument("--rate", type=int, default=10, help="0..15, higher is faster (default 10)")
     ap.add_argument("--dur", type=int, default=2, help="0..3, 0 is longest (default 2): phonemes without their own duration, so for English only the pauses between words")
+    ap.add_argument("--word-gap", type=int, default=1, metavar="N",
+                    help="pauses between words, 0..4 (default 1, about 50 ms; 0 runs the words together, as people speak)")
     ap.add_argument("--intonation", type=int, default=4, metavar="SEMITONES",
                     help="how much the voice rises and falls (default 4; 0 is flat, 8 is lively)")
     ap.add_argument("--tone", type=int, default=None, metavar="N",
@@ -477,12 +489,12 @@ def _main(argv=None):
     if a.calibrate or a.mimic or a.mask:
         return _listen_main(a, ap)
     text = " ".join(a.text) if a.text else sys.stdin.read()
-    for name, val, lo, hi in (("--rate", a.rate, 0, 15), ("--dur", a.dur, 0, 3), ("--intonation", a.intonation, 0, 36),
+    for name, val, lo, hi in (("--rate", a.rate, 0, 15), ("--dur", a.dur, 0, 3), ("--intonation", a.intonation, 0, 36), ("--word-gap", a.word_gap, 0, 4),
                               ("--pitch", a.pitch, 30, 2000), ("--lowpass", a.lowpass, 0, 20000), ("--bass", a.bass, 0, 24), ("--tone", 228 if a.tone is None else a.tone, 0, 255)):
         if not lo <= val <= hi:
             ap.error("%s must be %g..%g (got %g)" % (name, lo, hi, val))
     v = Voice(out_rate=a.out_rate, pitch=a.pitch, rate=a.rate, dur=a.dur, strict_ar=a.strict, intonation=a.intonation,
-              lowpass=a.lowpass, tone=a.tone, bass=a.bass)
+              lowpass=a.lowpass, tone=a.tone, bass=a.bass, word_gap=a.word_gap)
     if a.show:
         print(text if a.phonemes else v.phonemes(text))
         return 0

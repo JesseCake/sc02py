@@ -67,6 +67,11 @@ bool sc02_request(const sc02_t *c);
 void sc02_set_xck(sc02_t *c, uint32_t xck_hz);
 /* Host feature, not chip behaviour: the next pitch change lands at once instead of gliding. */
 void sc02_set_snap_pitch(sc02_t *c, bool on);
+/* Host feature, not chip behaviour: put the vocal tract (F1, F2, F3, nasal) straight into a phoneme's shape, as if it had
+   been sounding.  For a cold start: the model powers up with every formant at 0, and a first phoneme then glides up from
+   there for ~65 ms through a low F3, which is R's colour ("I" heard as "rye").  The sequencer calls this with the first
+   phoneme as it powers the chip up.  Loudness and the phoneme playing are untouched. */
+void sc02_set_tract(sc02_t *c, unsigned phoneme);
 /* Host feature, not chip behaviour: a lowpass on the output, for the duller sound of the boards and speakers these chips
    were heard through (the model itself is bright, up to the output's own limit).  hz is the cutoff (-6 dB; it falls 24 dB an
    octave above it); 2500-4000 sounds like an old cabinet or toy.  0 turns it off (the default).  Takes effect at once. */

@@ -124,6 +124,7 @@ sc02py < story.txt                                        # a whole file
 | `--phonemes` | the text is SC-02 phonemes (see [The phoneme format](#the-phoneme-format)), not English |
 | `--pitch HZ` | voice pitch in Hz (default 100; the chip moves in steps of about a semitone) |
 | `--rate N` | speed, 0–15, higher is faster (default 10, the chip maker's typical setting) |
+| `--word-gap N` | pauses between words, 0–4 (default 1, about 50 ms). 0 runs the words together, as people speak; during a pause the chip relaxes to a neutral "uh" shape, and the next word glides in from it |
 | `--intonation N` | how much the voice rises and falls, in semitones (default 4; 0 is flat, 8 is lively). See [Intonation](#intonation). |
 | `--dur N` | 0–3, 0 longest (default 2): the length of phonemes that don't give their own. For English text that is only the pauses between words. |
 | `--tone N` | the size of the voice, 0–255 (default 228): lower moves every resonance down for a bigger, deeper voice (try 214–222); higher is smaller. See [A deeper voice](#a-deeper-voice). |
@@ -211,7 +212,9 @@ The voice rises and falls the way 1980s rule-based synthesizers did it:
 - the pitch drifts down through each sentence, then starts again higher;
 - the stressed syllable of each important word goes up, while small words like "the", "of" and "you" stay low;
 - `.` ends low; `?` ends high, except after a question word ("Where are you going?" ends low, as people say it); a word before
-  a comma rises a little, as in "red, green, and blue".
+  a comma rises a little, as in "red, green, and blue";
+- the last word before `.`, `?`, `!` or a comma is said a little slower, as people slow down at the end of a sentence (the
+  "me" of "please help me"). With `--intonation 0` the timing is left alone.
 
 `--intonation N` (or `Voice(intonation=N)`, `text_to_phonemes(..., intonation=N)`) sets the range in semitones: 4 by default,
 0 for the old flat voice, 6–8 for a livelier one. It only changes pitch, never timing. It works on your `--pitch`, so a lower

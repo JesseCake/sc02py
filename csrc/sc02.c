@@ -468,6 +468,17 @@ void sc02_set_xck(sc02_t *cc, uint32_t xck_hz)
 }
 void sc02_set_snap_pitch(sc02_t *cc, bool on) { CHIP(cc)->snap_pitch = on; }
 
+void sc02_set_tract(sc02_t *cc, unsigned phoneme)
+{
+    chip_t *c = CHIP(cc);
+    const uint8_t *e = rom_entry((int)phoneme);
+    c->cur[F1] = e[F1];
+    c->cur[F2] = e[F2];
+    c->cur[F3] = e[F3];
+    c->cur[NAS] = e[NAS];
+    latch_all(c, false);
+}
+
 void sc02_set_bass(sc02_t *cc, float db)
 {
     chip_t *c = CHIP(cc);

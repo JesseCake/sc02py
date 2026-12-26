@@ -500,6 +500,7 @@ class Mask:
         self.tone = 0xE4 if tone is None else tone
         self.artic = artic
         self.chip.power_on(3, rate=10, artic=artic, amp=0, tone=self.tone)
+        self.chip.set_tract("PA")          # a neutral tract: from the power-up zeros, the first sound glided in like an R
         self.code = {name: phoneme_code(name) for name in set(TO_SC02.values()) | {"P", "T", "K", "B", "D", "KV"}}
         n = np.arange(-24, 25)
         h = np.sinc(2 * 0.45 / self.dec * n) * np.hamming(len(n))

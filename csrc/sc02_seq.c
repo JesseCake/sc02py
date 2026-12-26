@@ -295,6 +295,7 @@ static bool pop_row(sc02_seq_t *s, sc02_row_t *r)
 static void power_up(sc02_seq_t *s, const sc02_row_t *first)
 {
     sc02_t *c = s->chip;
+    sc02_set_tract(c, first->r[0] & 0x3Fu);              /* start in the first phoneme's shape, not from all-zero */
     sc02_write(c, 4, first->r[4]);
     sc02_write(c, 2, first->r[2]);
     sc02_write(c, 1, first->r[1]);

@@ -11,7 +11,7 @@ class TestSc02py(unittest.TestCase):
     def test_text_to_phonemes(self):
         self.assertEqual(sc02py.text_to_phonemes("Hello", intonation=0), "HF.1 UH3.2 LF.1 O.2 OU.1 U.3 PA")
         self.assertEqual(sc02py.text_to_phonemes("Hello"),
-                         "@semi=-1 HF.1 UH3.2 @semi=+2 LF.1 O.2 @semi=-2 OU.1 U.3 PA")
+                         "@semi=-1 HF.1 UH3.2 @semi=+2 LF.1 O.1 @semi=-2 OU.0 U.2 PA")   # the last word: longer
 
     def test_lowpass(self):
         bright = sc02py.Voice().say_phonemes("S.0 S.0 S.0 S.0", floats=True)        # hiss: mostly above the cutoff
@@ -41,9 +41,10 @@ class TestSc02py(unittest.TestCase):
         self.assertIn("@semi=+8", sc02py.text_to_phonemes("Are you going home?", intonation=8))
         with self.assertRaises(ValueError):
             sc02py.text_to_phonemes("hi", intonation=40)
-        v = sc02py.Voice()                       # flat and intoned speech take the same time
+        v = sc02py.Voice()                       # intoned speech slows a little on the last word; flat speech doesn't
         flat = sc02py.Voice(intonation=0)
-        self.assertEqual(len(v.say("Are you going home?")), len(flat.say("Are you going home?")))
+        a, b = len(v.say("Are you going home?")), len(flat.say("Are you going home?"))
+        self.assertTrue(b < a < b * 1.15, (a, b))
         self.assertEqual(sc02py.text_to_phonemes("votrax", lookup={"votrax": "V OU T R AE1 K S"}, intonation=0), "V OU T R AE1 K S PA")
         self.assertIn("TH.1 R.2 E.0", sc02py.text_to_phonemes("3", intonation=0))
 
@@ -93,6 +94,15 @@ class TestSc02py(unittest.TestCase):
                 self.assertAlmostEqual(w.getnframes() / 16000, secs)
         finally:
             os.unlink(path)
+
+
+class TestSetTract(unittest.TestCase):
+    def test_set_tract(self):
+        c = sc02py.Chip(22050)
+        c.set_tract("AH1")
+        c.set_tract(0)
+        with self.assertRaises(ValueError):
+            c.set_tract("XX")
 
 
 if __name__ == "__main__":

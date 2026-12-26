@@ -224,20 +224,22 @@ static unsigned contexts(const uint8_t *ph, int n, int i, const sc02_text_cfg_t 
     if (cfg->dark_l) m |= SC02_CTX_DARK;
     if (nxt == SC02_ARPA_ER) m |= SC02_CTX_BEFORE_ER;
     if (nxt == SC02_ARPA_R) m |= SC02_CTX_BEFORE_R;
-    if (nxt == SC02_ARPA_AA || nxt == SC02_ARPA_AO || nxt == SC02_ARPA_OW || nxt == SC02_ARPA_OY || nxt == SC02_ARPA_UH)
-        m |= SC02_CTX_BEFORE_BACK;
+    if (nxt == SC02_ARPA_OW || nxt == SC02_ARPA_OY || nxt == SC02_ARPA_UH
+        || (nxt == SC02_ARPA_AO && nxt2 == SC02_ARPA_R && (i + 3 >= n || !sc02_arpa_vowel[ph[i + 3] & 0x3F])))
+        m |= SC02_CTX_BEFORE_ROUND;                    /* home, hood, horse: rounded lips (not hot or hall, which are open) */
     return m;
 }
 
-/* one map string, with the pitch moved to target partway through it: after its first phoneme, or by halving a lone phoneme's
-   duration (X.0 -> X.2 X.2, X.1 -> X.2 X.3, X.2 -> X.3 X.3) */
+/* one map string, with the pitch moved to target partway through it: after its first phoneme, or by splitting a lone phoneme
+   in two.  Only the last word of a sentence or phrase is split, and it is said longer, as speech slows at the end of one:
+   X.0 -> X.1 X.1, X.1 -> X.1 X.2, X.2 -> X.2 X.2 (a several-phoneme string is lengthened before it gets here) */
 static void say_split(ob_t *o, const char *s, int target)
 {
     const char *sp = strchr(s, ' ');
     size_t n = strlen(s);
     if (sp) { ob_addn(o, s, (size_t)(sp - s)); ob_semi(o, target); ob_add(o, sp + 1); return; }
     if (n > 2 && s[n - 2] == '.' && s[n - 1] >= '0' && s[n - 1] <= '2') {
-        static const char HALF[3][2] = {{'2', '2'}, {'2', '3'}, {'3', '3'}};
+        static const char HALF[3][2] = {{'1', '1'}, {'1', '2'}, {'2', '2'}};
         char t[16];
         int d = s[n - 1] - '0';
         if (n < sizeof t) {
@@ -253,14 +255,35 @@ static void say_split(ob_t *o, const char *s, int target)
 }
 
 /* flat: no accent (a function word, or a word inside a number) */
-/* a map string with every duration one step longer (EH.2 -> EH.1, X.0 stays): for an emphasised word's stressed vowel */
+/* a map string with every duration one step longer (EH.2 -> EH.1, X.0 stays), and a lone X.0 followed by X.3 (it can't get
+   longer itself): for the stressed vowel of an emphasised word, and of the last word of a sentence or phrase */
 static const char *lengthen(const char *s, char *buf, size_t cap)
 {
     size_t i, n = strlen(s);
     if (n >= cap) return s;
     memcpy(buf, s, n + 1);
+    if (!strchr(s, ' ') && n > 2 && s[n - 2] == '.' && s[n - 1] == '0' && 2 * n + 1 < cap) {
+        buf[n] = ' ';
+        memcpy(buf + n + 1, s, n);
+        buf[2 * n] = '3';
+        buf[2 * n + 1] = 0;
+        return buf;
+    }
     for (i = 1; i + 1 <= n; i++)
         if (buf[i - 1] == '.' && buf[i] >= '1' && buf[i] <= '3' && (i + 1 == n || buf[i + 1] == ' ')) buf[i]--;
+    return buf;
+}
+
+/* a map string with its long durations one step shorter (EH.0 -> EH.1, EH.1 -> EH.2; .2 and .3 stay, as anything under 50 ms
+   can vanish): for the vowels of a small word ("and", "of", "to") inside a sentence, which CMUdict marks stressed but people
+   say quickly.  Isolated words never get here, so tools/text_ref.py has no copy. */
+static const char *shorten(const char *s, char *buf, size_t cap)
+{
+    size_t i, n = strlen(s);
+    if (n >= cap) return s;
+    memcpy(buf, s, n + 1);
+    for (i = 1; i + 1 <= n; i++)
+        if (buf[i - 1] == '.' && buf[i] >= '0' && buf[i] <= '1' && (i + 1 == n || buf[i + 1] == ' ')) buf[i]++;
     return buf;
 }
 
@@ -299,7 +322,10 @@ static void say_phones(ob_t *o, const uint8_t *ph, int n, int flat, const sc02_t
             if ((have & sc02_map_entries[e].mask) == sc02_map_entries[e].mask) {
                 const char *s = (st || !sc02_arpa_vowel[idx]) ? sc02_map_entries[e].s : sc02_map_entries[e].u;   /* consonants: always s */
                 char lb[48];
-                if (i == sv && o->emph) s = lengthen(s, lb, sizeof lb);
+                if (i == sv && (o->emph || (o->st && o->pl.fin != FIN_NONE)) && (i != split || strchr(s, ' ')))
+                    s = lengthen(s, lb, sizeof lb);               /* a lone phoneme being split is lengthened by the split */
+                else if (flat && o->st && o->pl.fin == FIN_NONE && sc02_arpa_vowel[idx])
+                    s = shorten(s, lb, sizeof lb);                /* a small word inside a sentence: said quickly */
                 if (i == split) say_split(o, s, split_to);
                 else ob_add(o, s);
                 break;
