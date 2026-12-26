@@ -95,7 +95,7 @@ static const sc02_map_entry_t sc02_map_entries[59] = {
   {0x00800,"A.2 IE.2 EH1.2 UH3.3","A.2 IE.3 UH3.3"},   /* EY before_coda_l */
   {0x00000,"A.1 AY.2 Y.1","A.2 Y.3"},   /* EY any */
   {0x00000,"F.1","F.1"},   /* F any */
-  {0x00000,"KV.2 HVC.3","KV.2 HVC.3"},   /* G any */
+  {0x00000,"K.3 HVC.2","K.3 HVC.2"},   /* G any */
   {0x00000,"HF.1","HF.1"},   /* HH any */
   {0x00000,"I.1","I.2"},   /* IH any */
   {0x00800,"E.1 UH3.3","E1.2 UH3.3"},   /* IY before_coda_l */

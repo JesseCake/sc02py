@@ -43,7 +43,7 @@ VOWELS = {"IY", "IH", "EH", "AE", "AA", "AO", "UH", "UW", "AH", "ER", "OW"}
 TO_SC02 = {"IY": "E", "IH": "I", "EH": "EH", "AE": "AE", "AA": "AH", "AO": "AW", "UH": "OO", "UW": "U", "AH": "UH3",
            "ER": "ER", "OW": "O", "S": "S", "SH": "SCH", "F": "F", "TH": "TH", "V": "V", "Z": "Z", "M": "M", "N": "N",
            "L": "L", "R": "R", "HH": "HF", "SIL": "PA"}
-STOPS = {"P": "P.2", "T": "T.2", "K": "K.2", "B": "B.2", "D": "D.2", "G": "KV.2 HVC.3"}
+STOPS = {"P": "P.2", "T": "T.2", "K": "K.2", "B": "B.2", "D": "D.2", "G": "K.3 HVC.2"}
 
 
 class ListenError(Exception):
