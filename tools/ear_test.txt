@@ -1,0 +1,71 @@
+# Listening test: everyday sentences that between them use every sound the text rules make.
+#   .venv/bin/python tools/ear_test.py              one sentence at a time: Enter for the next, r to repeat, b to go back
+#   .venv/bin/python tools/ear_test.py --pitch 70   any sc02say voice options apply
+# Lines starting with # are notes on what to listen for; they are shown, not spoken.
+
+# --- Hard sounds at the start of words
+# Listen for: the g in "good", the t in "tommy", the k in "cat".
+Good morning Tommy, did you feed the cat?
+# Listen for: the b in "big", the d in "dog", the p in "park".
+The big dog ran across the park.
+# Listen for: "stop" should not sound like "s-hop", and "spot" not like "s-hot".
+Please stop the car in that spot.
+
+# --- Hard sounds at the end of words
+# Listen for: the endings of "cup", "bag", "bed" and "back".
+Put the cup in the bag and go back to bed.
+
+# --- W, R, L and Y
+# Listen for: "white" should not sound like "right".
+The cat jumped over the white fence.
+# Listen for: the r in "red", the w in "wall", the y in "yes".
+Yes, the red ball hit the wall.
+# Listen for: the l at the end of "bell" and "full", and in "hello".
+Hello, the bell is full of little birds.
+# Listen for: the pairs of sounds at the start of each word.
+Please bring three green trees and twelve blue flowers.
+# Listen for: "quick" and "swim".
+The quick swimmer was the first to finish.
+
+# --- Hissing and buzzing sounds
+# Listen for: s and sh kept apart.
+She sells sea shells by the sea shore.
+# Listen for: f and v in "five" and "very", th in "thank" and "this".
+Thank you very much for all of this, it was five stars.
+# Listen for: "ch" in "chips" and "cheese", "j" in "jam" and "juice".
+I would like chips, cheese, jam and orange juice.
+# Listen for: the middle sound of "measure" and the h in "house".
+We need to measure the house before winter.
+
+# --- M, N and NG
+# Listen for: the endings of "sing", "song" and "morning".
+My mother can sing a song every morning.
+
+# --- Vowels
+# Listen for: each vowel sounding different.
+Six cats sat on a hot rug, and a small dog stood by.
+# Listen for: "boy", "boat", "time" and "house".
+The boy took the boat out for a long time, far from the house.
+# Listen for: "fire", "four", "hour" and "bird".
+The fire burned for four hours, and the bird flew away.
+# Listen for: "feel", "smile", "mail" and "soil".
+I feel like a smile when the mail comes, and the plants love the soil.
+# Listen for: "you" and "new" and "food".
+Do you like the new food at school?
+
+# --- Familiar phrases
+The quick brown fox jumps over the lazy dog.
+Hello and good morning.
+Attention all units. Intruder alert!
+The robot will override the wireless signal if he has to retire.
+One, two, three, four, five, six, seven, eight, nine, ten.
+
+# --- Rise and fall of the voice
+# Listen for: the voice falling at the end.
+You are going home now.
+# Listen for: the voice rising at the end.
+Are you going home now?
+# Listen for: the voice falling, even though it is a question.
+Where are you going?
+# Listen for: extra weight on "now".
+I said *now*, not later.

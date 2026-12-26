@@ -224,6 +224,8 @@ static unsigned contexts(const uint8_t *ph, int n, int i, const sc02_text_cfg_t 
     if (cfg->dark_l) m |= SC02_CTX_DARK;
     if (nxt == SC02_ARPA_ER) m |= SC02_CTX_BEFORE_ER;
     if (nxt == SC02_ARPA_R) m |= SC02_CTX_BEFORE_R;
+    if (nxt == SC02_ARPA_AA || nxt == SC02_ARPA_AO || nxt == SC02_ARPA_OW || nxt == SC02_ARPA_OY || nxt == SC02_ARPA_UH)
+        m |= SC02_CTX_BEFORE_BACK;
     return m;
 }
 

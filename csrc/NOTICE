@@ -21,7 +21,7 @@ Text layer (sc02_text, tools/*.py):
   - tools/nrl_en_us.py is the NRL letter-to-sound rule set of Elovitz et al., NRL Report 7948 (1976), taken from the file
     en_US_rules.py of the retroSpeak / tts-c projects (https://github.com/sbelectronics/tts-c, from Jason Lane's
     retroSpeak).  That file's own header releases it as public domain, as adapted from Wasser's 1985 public-domain C
-    version.  (The rest of retroSpeak is under a BSD licence; none of its other code is used here.)
+    version.  Two rules marked "sc02 addition" (IRE before a consonant, as in "wireless") are added here.  (The rest of retroSpeak is under a BSD licence; none of its other code is used here.)
   - The exception dictionary in src/sc02_text_tables.h is generated from CMUdict, Copyright (C) 1993-2015 Carnegie Mellon
     University.  Its licence requires its notice to travel with source and binary redistributions: it is in
     CMUDICT_LICENSE and must be kept with any copy of this library that contains those tables.

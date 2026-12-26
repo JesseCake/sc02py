@@ -419,6 +419,12 @@ the chip model matches its reference closely, and the phoneme choices have not y
 
 ## Development
 
+**Listening test.** `tools/ear_test.txt` is 28 everyday sentences that between them use every sound the text rules make
+("Good morning Tommy, did you feed the cat?", "The cat jumped over the white fence."). Before each one, a note says which
+words to listen to. `.venv/bin/python tools/ear_test.py` says them
+one line at a time (Enter: next, r: again, b: back, q: stop), and takes any `sc02say` voice options, such as `--pitch 70`.
+`--file` plays a list of your own instead.
+
 ```
 git clone https://github.com/JesseCake/sc02py.git && cd sc02py
 python3 -m venv .venv && source .venv/bin/activate

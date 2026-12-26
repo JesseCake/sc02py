@@ -2,7 +2,7 @@
 
    How a word is spoken:   your own lookup (optional)  ->  exception dictionary  ->  NRL letter-to-sound rules.
    The dictionary holds only words the rules get wrong (about 1,700 of the 5,000 commonest words by default, 19 KB); the rules
-   (346 of them, ~7 KB) say everything else, so any string of letters gets some pronunciation.  Both are tables generated
+   (348 of them, ~7 KB) say everything else, so any string of letters gets some pronunciation.  Both are tables generated
    by gen_text_tables.py; the ARPAbet -> SC-02 choices are in sc02_map.py.  No heap, no globals; the only state is the few bytes of sc02_text_state_t, which you keep.
 
    Output is the text sc02_seq_say() reads:  "HF EH1 L OU PA ...".  Feed it word by word (sc02_text_next) so it never needs
